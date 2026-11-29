@@ -77,6 +77,33 @@ class Plan3dMeasurementsTest {
     }
 
     @Test
+    fun aMismatchedOpeningSideMarksTheWallApproximate() {
+        val document = rectangleDocument(
+            openings = listOf(
+                opening(
+                    edgeId = "bottom",
+                    offsetMm = "1000",
+                    bottomMm = "900",
+                    width = "1400",
+                    height = "1500",
+                ).copy(
+                    sides = Plan3dOpeningSides(
+                        top = Plan3dSideDimension(valueMm = "1600", updatedAt = 100L),
+                    ),
+                ),
+            ),
+        )
+
+        val walls = requireNotNull(Plan3dMeasurements.measureWalls(document))
+        val bottom = walls.faces.first { it.edgeId == "bottom" }
+
+        assertTrue(bottom.mismatched)
+        assertTrue(walls.mismatched)
+        // The rectangle still holds the oldest measurement-free size, so the opening is subtracted.
+        assertEquals(2_100_000.0, walls.openingsAreaSquareMillimeters, TOLERANCE)
+    }
+
+    @Test
     fun anInvalidRectangleIsDetectedPerOpening() {
         val face = requireNotNull(Plan3dGeometry.face(rectangleDocument(), "bottom"))
         val rect = Plan3dGeometry.rect(

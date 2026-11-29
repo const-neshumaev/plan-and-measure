@@ -460,37 +460,85 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
             box.heightMm.isFinite() && box.heightMm > 0.0
 
     /**
-     * Rewrites an opening from the four text fields.
+     * Writes one measured side or one binding of an opening, as one undoable change (ADR 0037).
      *
-     * Returns `false` when a value cannot be parsed; a rectangle that is syntactically valid but
-     * does not fit the wall is stored and shown as an error, so the user can fix it without losing
-     * the measurement.
+     * Returns `false` when the text is not a usable length; an unreadable value is ignored, exactly
+     * like an unreadable wall length on a plan.
      */
-    fun updateOpening(
+    fun setOpeningDimension(
         id: String,
-        kind: Plan3dOpeningKind,
-        offsetText: String,
-        bottomText: String,
-        widthText: String,
-        heightText: String,
-        comment: String = "",
+        dimension: Plan3dOpeningDimension,
+        valueText: String,
     ): Boolean {
         val current = _openPlan.value ?: return false
-        val unit = current.unit
-        val offset = LengthInput.normalizeNonNegative(offsetText, unit) ?: return false
-        val bottom = LengthInput.normalizeNonNegative(bottomText, unit) ?: return false
-        val width = LengthInput.normalize(widthText, unit) ?: return false
-        val height = LengthInput.normalize(heightText, unit) ?: return false
-        val existing = current.openings.firstOrNull { it.id == id } ?: return false
-        val updated = existing.copy(
-            kind = kind,
-            offsetMm = offset,
-            bottomMm = bottom,
-            widthMm = width,
-            heightMm = height,
-            comment = comment.trim(),
+        val valueMm = if (dimension.isSide) {
+            LengthInput.normalize(valueText, current.unit)
+        } else {
+            LengthInput.normalizeNonNegative(valueText, current.unit)
+        } ?: return false
+        return applyOpeningDimension(id, dimension, valueMm)
+    }
+
+    /** Writes a rangefinder reading into a side or a binding of an opening, see ADR 0008. */
+    fun onOpeningRangefinderFrame(
+        id: String,
+        dimension: Plan3dOpeningDimension,
+        frame: DistanceFrame,
+    ): Boolean {
+        val valueMm = frame.toCanonicalMillimeters() ?: return false
+        return applyOpeningDimension(id, dimension, valueMm)
+    }
+
+    /** Forgets one side measurement; the label then shows the size of the rectangle again. */
+    fun removeOpeningDimension(id: String, dimension: Plan3dOpeningDimension) {
+        val current = _openPlan.value ?: return
+        val opening = current.openings.firstOrNull { it.id == id } ?: return
+        val updated = Plan3dOpeningDimensions.withoutDimension(opening, dimension)
+        if (updated == opening) return
+        commit(
+            current.copy(
+                openings = current.openings.map { if (it.id == id) updated else it },
+                updatedAt = System.currentTimeMillis(),
+            ),
         )
-        if (updated == existing) return true
+    }
+
+    private fun applyOpeningDimension(
+        id: String,
+        dimension: Plan3dOpeningDimension,
+        valueMm: String,
+    ): Boolean {
+        val current = _openPlan.value ?: return false
+        val opening = current.openings.firstOrNull { it.id == id } ?: return false
+        val updated = when {
+            dimension.isSide -> {
+                val stored = Plan3dOpeningDimensions.stored(opening, dimension)
+                if (stored != null && stored.valueMm.toDoubleOrNull() == valueMm.toDoubleOrNull()) {
+                    return true
+                }
+                Plan3dOpeningDimensions.withDimension(
+                    opening = opening,
+                    dimension = dimension,
+                    valueMm = valueMm,
+                    updatedAt = nextSideTimestamp(opening),
+                )
+            }
+
+            dimension == Plan3dOpeningDimension.OFFSET -> {
+                val current = opening.offsetMm.toDoubleOrNull()
+                if (current != null && current == valueMm.toDoubleOrNull()) return true
+                opening.copy(offsetMm = valueMm)
+            }
+
+            dimension == Plan3dOpeningDimension.SILL -> {
+                val current = opening.bottomMm.toDoubleOrNull()
+                if (current != null && current == valueMm.toDoubleOrNull()) return true
+                opening.copy(bottomMm = valueMm)
+            }
+
+            else -> return false
+        }
+        if (updated == opening) return true
         commit(
             current.copy(
                 openings = current.openings.map { if (it.id == id) updated else it },
@@ -498,6 +546,58 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
             ),
         )
         return true
+    }
+
+    /**
+     * Rewrites an opening from the values dialog.
+     *
+     * [sideValuesMm] holds canonical millimeters for every side; only the values that differ from
+     * the shown ones become measurements, so opening and saving the dialog does not turn the
+     * implicit sides of a gesture-drawn opening into authoritative ones (ADR 0037).
+     */
+    fun updateOpening(
+        id: String,
+        kind: Plan3dOpeningKind,
+        offsetMm: String,
+        sillMm: String,
+        sideValuesMm: Map<Plan3dOpeningDimension, String>,
+        comment: String = "",
+    ): Boolean {
+        val current = _openPlan.value ?: return false
+        val opening = current.openings.firstOrNull { it.id == id } ?: return false
+        val face = Plan3dGeometry.face(current, opening.edgeId) ?: return false
+        val rect = Plan3dGeometry.rect(opening, face.lengthMm, face.heightMm)
+        val fitted = Plan3dOpeningDimensions.withChanges(
+            opening = opening,
+            rect = rect,
+            valuesMm = sideValuesMm,
+            updatedAt = nextSideTimestamp(opening),
+        )
+        val updated = fitted.copy(
+            kind = kind,
+            offsetMm = offsetMm,
+            bottomMm = sillMm,
+            comment = comment.trim(),
+        )
+        if (updated == opening) return true
+        commit(
+            current.copy(
+                openings = current.openings.map { if (it.id == id) updated else it },
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    /** A timestamp newer than every stored side, so a fresh measurement is never the oldest one. */
+    private fun nextSideTimestamp(opening: Plan3dOpening): Long {
+        val latest = listOf(
+            opening.sides.top,
+            opening.sides.bottom,
+            opening.sides.left,
+            opening.sides.right,
+        ).filterNotNull().maxOfOrNull { it.updatedAt } ?: 0L
+        return maxOf(System.currentTimeMillis(), latest + 1)
     }
 
     fun removeOpening(id: String) {

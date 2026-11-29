@@ -4,11 +4,52 @@ import com.planmeasure.plans.PlanDocument
 import kotlinx.serialization.Serializable
 
 /** Current version of the on-disk 3D plan document. Bump when the shape changes. */
-const val PLAN3D_SCHEMA_VERSION = 1
+const val PLAN3D_SCHEMA_VERSION = 2
 
 /** What an opening in a wall stands for; the kind is a label and does not change the geometry. */
 @Serializable
 enum class Plan3dOpeningKind { WINDOW, DOOR, OPENING }
+
+/**
+ * A measured side of an opening (ADR 0037).
+ *
+ * The value is canonical millimeters and the timestamp orders measurements: the oldest one of each
+ * pair of opposite sides defines the rectangle, so a later conflicting measurement stays a label
+ * marked `≈`, exactly like a dimension of a plan (ADR 0012).
+ */
+@Serializable
+data class Plan3dSideDimension(
+    val valueMm: String,
+    val updatedAt: Long,
+)
+
+/**
+ * Measurements of the four sides of an opening, or `null` for a side that was never measured.
+ *
+ * A side without a measurement shows the size of the drawn rectangle, so a new opening has four
+ * equal values by construction.
+ */
+@Serializable
+data class Plan3dOpeningSides(
+    val top: Plan3dSideDimension? = null,
+    val bottom: Plan3dSideDimension? = null,
+    val left: Plan3dSideDimension? = null,
+    val right: Plan3dSideDimension? = null,
+) {
+    fun dimension(side: Plan3dSide): Plan3dSideDimension? = when (side) {
+        Plan3dSide.TOP -> top
+        Plan3dSide.BOTTOM -> bottom
+        Plan3dSide.LEFT -> left
+        Plan3dSide.RIGHT -> right
+    }
+
+    fun with(side: Plan3dSide, dimension: Plan3dSideDimension?): Plan3dOpeningSides = when (side) {
+        Plan3dSide.TOP -> copy(top = dimension)
+        Plan3dSide.BOTTOM -> copy(bottom = dimension)
+        Plan3dSide.LEFT -> copy(left = dimension)
+        Plan3dSide.RIGHT -> copy(right = dimension)
+    }
+}
 
 /**
  * A rectangular hole in one wall face.
@@ -16,7 +57,9 @@ enum class Plan3dOpeningKind { WINDOW, DOOR, OPENING }
  * The position is stored in canonical millimeters from the start node of the edge and from the
  * floor, so the hole follows the wall while the base plan keeps its scale (ADR 0009). The wall
  * itself is a rectangle of the edge length and the model height; an opening may touch the floor or
- * the side edges, but must not cross them.
+ * the side edges, but must not cross them. The four sides of the hole are measured independently in
+ * [sides]: the oldest measurement of each orientation sets the size of the rectangle, and a later
+ * conflicting one stays a label marked as approximate (ADR 0037).
  */
 @Serializable
 data class Plan3dOpening(
@@ -28,6 +71,8 @@ data class Plan3dOpening(
     val widthMm: String,
     val heightMm: String,
     val comment: String = "",
+    /** Measurements of the four sides; a side without one follows [widthMm] or [heightMm]. */
+    val sides: Plan3dOpeningSides = Plan3dOpeningSides(),
 )
 
 /** What a saved 3D calculation measures. */

@@ -2,9 +2,6 @@ package com.planmeasure.plan3d
 
 import kotlin.math.hypot
 
-/** A dimension of one opening that a tap on its label edits (ADR 0036). */
-enum class Plan3dOpeningDimension { WIDTH, HEIGHT, OFFSET, BOTTOM }
-
 /** Size of a dimension label on the face canvas, in pixels. */
 data class Plan3dLabelSize(val widthPx: Float, val heightPx: Float)
 
@@ -26,7 +23,13 @@ data class Plan3dLabelRect(
             yPx <= topPx + heightPx + tolerancePx
 }
 
-/** A dashed dimension line and its label on the face canvas, in pixels. */
+/**
+ * A number of the selected opening on the face canvas, in pixels.
+ *
+ * [startXPx], [startYPx], [endXPx], [endYPx] are the side it belongs to: the opening edge for a
+ * measured side, the dashed dimension line for a binding. Only bindings draw that line ([leader]);
+ * a side measurement is a label next to its edge, as on a plan (ADR 0037).
+ */
 data class Plan3dDimensionFigure(
     val dimension: Plan3dOpeningDimension,
     val startXPx: Float,
@@ -34,20 +37,34 @@ data class Plan3dDimensionFigure(
     val endXPx: Float,
     val endYPx: Float,
     val label: Plan3dLabelRect,
+    val leader: Boolean,
 ) {
     val isHorizontal: Boolean get() = startYPx == endYPx
 
     val lengthPx: Float get() = hypot(endXPx - startXPx, endYPx - startYPx)
+
+    /** Distance from the point to the line of the figure, used to tap a dashed binding leader. */
+    fun distanceTo(xPx: Float, yPx: Float): Float =
+        segmentDistance(xPx, yPx, startXPx, startYPx, endXPx, endYPx)
 }
 
+/** A side edge under the finger, with the distance from the touch point in pixels. */
+data class Plan3dSideHit(
+    val dimension: Plan3dOpeningDimension,
+    val distancePx: Float,
+)
+
 /**
- * Placement of the four dimension labels of the selected opening on the face canvas.
+ * Placement of the dimensions of an opening on the face canvas.
+ *
+ * The four measured sides sit next to their own edges, like dimension labels of a plan: width above
+ * the top edge and below the bottom one, height beside the left and right edges. Nothing is drawn
+ * between the label and the edge, and the label never leaves the canvas. The two bindings keep the
+ * dashed leader lines of ADR 0035: the offset from the start of the wall and the distance from the
+ * floor, because they point at a gap rather than at a side of the opening.
  *
  * The pieces are pure so that drawing and hit testing use one source of truth: both call [figures]
- * with the same transform and get the same rectangles. Width is measured above the opening and
- * height beside it; when the face leaves no room outside, the line moves inside the opening, so a
- * label never leaves the canvas on its own. Offset and floor dimensions stay where ADR 0035 put
- * them — outside the opening on its start side.
+ * with the same transform and get the same rectangles.
  */
 object Plan3dDimensionLayout {
 
@@ -63,9 +80,20 @@ object Plan3dDimensionLayout {
         labelGapPx: Float,
         canvasWidthPx: Float,
         canvasHeightPx: Float,
+        includeBindings: Boolean,
         sizeOf: (Plan3dOpeningDimension) -> Plan3dLabelSize,
     ): Map<Plan3dOpeningDimension, Plan3dDimensionFigure> {
         if (scalePxPerMm <= 0f || canvasWidthPx <= 0f || canvasHeightPx <= 0f) return emptyMap()
+
+        val screen = screenBox(
+            box = box,
+            faceLengthMm = faceLengthMm,
+            faceHeightMm = faceHeightMm,
+            mirrored = mirrored,
+            scalePxPerMm = scalePxPerMm,
+            originXPx = originXPx,
+            originYPx = originYPx,
+        )
 
         fun x(localMm: Double): Float =
             originXPx + (if (mirrored) faceLengthMm - localMm else localMm).toFloat() * scalePxPerMm
@@ -73,112 +101,147 @@ object Plan3dDimensionLayout {
         fun y(bottomMm: Double): Float =
             originYPx + (faceHeightMm - bottomMm).toFloat() * scalePxPerMm
 
-        fun label(leftPx: Float, topPx: Float, size: Plan3dLabelSize): Plan3dLabelRect {
+        fun label(centerXPx: Float, centerYPx: Float, size: Plan3dLabelSize): Plan3dLabelRect {
             val maxLeft = (canvasWidthPx - size.widthPx).coerceAtLeast(0f)
             val maxTop = (canvasHeightPx - size.heightPx).coerceAtLeast(0f)
             return Plan3dLabelRect(
-                leftPx = leftPx.coerceIn(0f, maxLeft),
-                topPx = topPx.coerceIn(0f, maxTop),
+                leftPx = (centerXPx - size.widthPx / 2f).coerceIn(0f, maxLeft),
+                topPx = (centerYPx - size.heightPx / 2f).coerceIn(0f, maxTop),
                 widthPx = size.widthPx,
                 heightPx = size.heightPx,
             )
         }
 
-        val startX = x(box.offsetMm)
-        val endX = x(box.rightMm)
-        val left = minOf(startX, endX)
-        val right = maxOf(startX, endX)
-        val top = y(box.topMm)
-        val bottom = y(box.bottomMm)
-        val floor = y(0.0)
-        val wallStart = x(0.0)
+        val figures = LinkedHashMap<Plan3dOpeningDimension, Plan3dDimensionFigure>()
+
+        val topSize = sizeOf(Plan3dOpeningDimension.TOP)
+        val topCenter = if (screen.topPx - labelGapPx - topSize.heightPx >= 0f) {
+            screen.topPx - labelGapPx - topSize.heightPx / 2f
+        } else {
+            screen.topPx + labelGapPx + topSize.heightPx / 2f
+        }
+        figures[Plan3dOpeningDimension.TOP] = Plan3dDimensionFigure(
+            dimension = Plan3dOpeningDimension.TOP,
+            startXPx = screen.leftPx,
+            startYPx = screen.topPx,
+            endXPx = screen.rightPx,
+            endYPx = screen.topPx,
+            label = label(
+                centerXPx = (screen.leftPx + screen.rightPx) / 2f,
+                centerYPx = topCenter,
+                size = topSize,
+            ),
+            leader = false,
+        )
+
+        val bottomSize = sizeOf(Plan3dOpeningDimension.BOTTOM)
+        val bottomCenter = if (screen.bottomPx + labelGapPx + bottomSize.heightPx <= canvasHeightPx) {
+            screen.bottomPx + labelGapPx + bottomSize.heightPx / 2f
+        } else {
+            screen.bottomPx - labelGapPx - bottomSize.heightPx / 2f
+        }
+        figures[Plan3dOpeningDimension.BOTTOM] = Plan3dDimensionFigure(
+            dimension = Plan3dOpeningDimension.BOTTOM,
+            startXPx = screen.leftPx,
+            startYPx = screen.bottomPx,
+            endXPx = screen.rightPx,
+            endYPx = screen.bottomPx,
+            label = label(
+                centerXPx = (screen.leftPx + screen.rightPx) / 2f,
+                centerYPx = bottomCenter,
+                size = bottomSize,
+            ),
+            leader = false,
+        )
+
+        val leftSize = sizeOf(Plan3dOpeningDimension.LEFT)
+        val leftOutward = if (screen.startXPx <= screen.endXPx) -1f else 1f
+        var leftCenter = screen.startXPx + leftOutward * (labelGapPx + leftSize.widthPx / 2f)
+        if (leftCenter - leftSize.widthPx / 2f < 0f ||
+            leftCenter + leftSize.widthPx / 2f > canvasWidthPx
+        ) {
+            leftCenter = screen.startXPx - leftOutward * (labelGapPx + leftSize.widthPx / 2f)
+        }
+        figures[Plan3dOpeningDimension.LEFT] = Plan3dDimensionFigure(
+            dimension = Plan3dOpeningDimension.LEFT,
+            startXPx = screen.startXPx,
+            startYPx = screen.topPx,
+            endXPx = screen.startXPx,
+            endYPx = screen.bottomPx,
+            label = label(
+                centerXPx = leftCenter,
+                centerYPx = (screen.topPx + screen.bottomPx) / 2f,
+                size = leftSize,
+            ),
+            leader = false,
+        )
+
+        val rightSize = sizeOf(Plan3dOpeningDimension.RIGHT)
+        val rightOutward = if (screen.endXPx >= screen.startXPx) 1f else -1f
+        var rightCenter = screen.endXPx + rightOutward * (labelGapPx + rightSize.widthPx / 2f)
+        if (rightCenter - rightSize.widthPx / 2f < 0f ||
+            rightCenter + rightSize.widthPx / 2f > canvasWidthPx
+        ) {
+            rightCenter = screen.endXPx - rightOutward * (labelGapPx + rightSize.widthPx / 2f)
+        }
+        figures[Plan3dOpeningDimension.RIGHT] = Plan3dDimensionFigure(
+            dimension = Plan3dOpeningDimension.RIGHT,
+            startXPx = screen.endXPx,
+            startYPx = screen.topPx,
+            endXPx = screen.endXPx,
+            endYPx = screen.bottomPx,
+            label = label(
+                centerXPx = rightCenter,
+                centerYPx = (screen.topPx + screen.bottomPx) / 2f,
+                size = rightSize,
+            ),
+            leader = false,
+        )
+
+        if (!includeBindings) return figures
+
         val gapMm = gapPx / scalePxPerMm
-
-        val widthSize = sizeOf(Plan3dOpeningDimension.WIDTH)
-        val widthAbove = top - gapPx >= 0f
-        val widthLineY = if (widthAbove) top - gapPx else (top + gapPx).coerceAtMost(bottom)
-        val widthLabelTop = if (widthAbove) {
-            widthLineY - labelGapPx - widthSize.heightPx
-        } else {
-            widthLineY + labelGapPx
-        }
-        val widthFigure = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.WIDTH,
-            startXPx = left,
-            startYPx = widthLineY,
-            endXPx = right,
-            endYPx = widthLineY,
-            label = label(
-                leftPx = (left + right) / 2f - widthSize.widthPx / 2f,
-                topPx = widthLabelTop,
-                size = widthSize,
-            ),
-        )
-
-        val heightSize = sizeOf(Plan3dOpeningDimension.HEIGHT)
-        val heightOnRight = right + gapPx <= canvasWidthPx
-        val heightLineX = if (heightOnRight) right + gapPx else (right - gapPx).coerceAtLeast(left)
-        val heightLabelLeft = if (heightOnRight) {
-            heightLineX + labelGapPx
-        } else {
-            heightLineX - labelGapPx - heightSize.widthPx
-        }
-        val heightFigure = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.HEIGHT,
-            startXPx = heightLineX,
-            startYPx = top,
-            endXPx = heightLineX,
-            endYPx = bottom,
-            label = label(
-                leftPx = heightLabelLeft,
-                topPx = (top + bottom) / 2f - heightSize.heightPx / 2f,
-                size = heightSize,
-            ),
-        )
 
         val offsetSize = sizeOf(Plan3dOpeningDimension.OFFSET)
         val offsetLineY = y((box.bottomMm - gapMm).coerceIn(0.0, faceHeightMm))
-        val offsetStart = minOf(wallStart, startX)
-        val offsetEnd = maxOf(wallStart, startX)
-        val offsetFigure = Plan3dDimensionFigure(
+        val offsetStart = minOf(screen.startWallPx, screen.startXPx)
+        val offsetEnd = maxOf(screen.startWallPx, screen.startXPx)
+        figures[Plan3dOpeningDimension.OFFSET] = Plan3dDimensionFigure(
             dimension = Plan3dOpeningDimension.OFFSET,
             startXPx = offsetStart,
             startYPx = offsetLineY,
             endXPx = offsetEnd,
             endYPx = offsetLineY,
             label = label(
-                leftPx = (offsetStart + offsetEnd) / 2f - offsetSize.widthPx / 2f,
-                topPx = offsetLineY - labelGapPx - offsetSize.heightPx,
+                centerXPx = (offsetStart + offsetEnd) / 2f,
+                centerYPx = offsetLineY - labelGapPx - offsetSize.heightPx / 2f,
                 size = offsetSize,
             ),
+            leader = true,
         )
 
-        val bottomSize = sizeOf(Plan3dOpeningDimension.BOTTOM)
-        val bottomLineX = x((box.offsetMm - gapMm).coerceIn(0.0, faceLengthMm))
-        val bottomLabelLeft = if (mirrored) {
-            bottomLineX + labelGapPx
+        val sillSize = sizeOf(Plan3dOpeningDimension.SILL)
+        val sillLineX = x((box.offsetMm - gapMm).coerceIn(0.0, faceLengthMm))
+        val sillLabelCenter = if (mirrored) {
+            sillLineX + labelGapPx + sillSize.widthPx / 2f
         } else {
-            bottomLineX - labelGapPx - bottomSize.widthPx
+            sillLineX - labelGapPx - sillSize.widthPx / 2f
         }
-        val bottomFigure = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.BOTTOM,
-            startXPx = bottomLineX,
-            startYPx = bottom,
-            endXPx = bottomLineX,
-            endYPx = floor,
+        figures[Plan3dOpeningDimension.SILL] = Plan3dDimensionFigure(
+            dimension = Plan3dOpeningDimension.SILL,
+            startXPx = sillLineX,
+            startYPx = screen.bottomPx,
+            endXPx = sillLineX,
+            endYPx = screen.floorPx,
             label = label(
-                leftPx = bottomLabelLeft,
-                topPx = (bottom + floor) / 2f - bottomSize.heightPx / 2f,
-                size = bottomSize,
+                centerXPx = sillLabelCenter,
+                centerYPx = (screen.bottomPx + screen.floorPx) / 2f,
+                size = sillSize,
             ),
+            leader = true,
         )
 
-        return mapOf(
-            Plan3dOpeningDimension.WIDTH to widthFigure,
-            Plan3dOpeningDimension.HEIGHT to heightFigure,
-            Plan3dOpeningDimension.OFFSET to offsetFigure,
-            Plan3dOpeningDimension.BOTTOM to bottomFigure,
-        )
+        return figures
     }
 
     /**
@@ -195,4 +258,133 @@ object Plan3dDimensionLayout {
         .filter { it.label.contains(xPx, yPx, tolerancePx) }
         .minByOrNull { hypot(it.label.centerXPx - xPx, it.label.centerYPx - yPx) }
         ?.dimension
+
+    /**
+     * The side edge under the point, or `null` when the point misses every edge.
+     *
+     * This is what makes a tap on an edge open the input of that side, the way a tap on a wall
+     * opens the dimension card of a plan (ADR 0037).
+     */
+    fun sideAt(
+        box: Plan3dOpeningBox,
+        faceLengthMm: Double,
+        faceHeightMm: Double,
+        mirrored: Boolean,
+        scalePxPerMm: Float,
+        originXPx: Float,
+        originYPx: Float,
+        xPx: Float,
+        yPx: Float,
+        tolerancePx: Float,
+    ): Plan3dSideHit? {
+        if (scalePxPerMm <= 0f) return null
+        val screen = screenBox(
+            box = box,
+            faceLengthMm = faceLengthMm,
+            faceHeightMm = faceHeightMm,
+            mirrored = mirrored,
+            scalePxPerMm = scalePxPerMm,
+            originXPx = originXPx,
+            originYPx = originYPx,
+        )
+        val sides = listOf(
+            Plan3dOpeningDimension.TOP to ScreenSegment(
+                screen.leftPx,
+                screen.topPx,
+                screen.rightPx,
+                screen.topPx,
+            ),
+            Plan3dOpeningDimension.BOTTOM to ScreenSegment(
+                screen.leftPx,
+                screen.bottomPx,
+                screen.rightPx,
+                screen.bottomPx,
+            ),
+            Plan3dOpeningDimension.LEFT to ScreenSegment(
+                screen.startXPx,
+                screen.topPx,
+                screen.startXPx,
+                screen.bottomPx,
+            ),
+            Plan3dOpeningDimension.RIGHT to ScreenSegment(
+                screen.endXPx,
+                screen.topPx,
+                screen.endXPx,
+                screen.bottomPx,
+            ),
+        )
+        return sides
+            .map { (dimension, segment) ->
+                Plan3dSideHit(dimension, segment.distance(xPx, yPx))
+            }
+            .filter { it.distancePx <= tolerancePx }
+            .minByOrNull { it.distancePx }
+    }
+}
+
+/** Screen rectangle of one opening; [startXPx] is the local start side, [endXPx] the local end. */
+private class ScreenBox(
+    val leftPx: Float,
+    val rightPx: Float,
+    val topPx: Float,
+    val bottomPx: Float,
+    val startXPx: Float,
+    val endXPx: Float,
+    val startWallPx: Float,
+    val floorPx: Float,
+)
+
+private fun screenBox(
+    box: Plan3dOpeningBox,
+    faceLengthMm: Double,
+    faceHeightMm: Double,
+    mirrored: Boolean,
+    scalePxPerMm: Float,
+    originXPx: Float,
+    originYPx: Float,
+): ScreenBox {
+    fun x(localMm: Double): Float =
+        originXPx + (if (mirrored) faceLengthMm - localMm else localMm).toFloat() * scalePxPerMm
+
+    fun y(bottomMm: Double): Float =
+        originYPx + (faceHeightMm - bottomMm).toFloat() * scalePxPerMm
+
+    val startX = x(box.offsetMm)
+    val endX = x(box.rightMm)
+    return ScreenBox(
+        leftPx = minOf(startX, endX),
+        rightPx = maxOf(startX, endX),
+        topPx = y(box.topMm),
+        bottomPx = y(box.bottomMm),
+        startXPx = startX,
+        endXPx = endX,
+        startWallPx = x(0.0),
+        floorPx = y(0.0),
+    )
+}
+
+private class ScreenSegment(
+    val ax: Float,
+    val ay: Float,
+    val bx: Float,
+    val by: Float,
+) {
+    fun distance(x: Float, y: Float): Float = segmentDistance(x, y, ax, ay, bx, by)
+}
+
+/** Distance in pixels from the point to the segment, clamped to its ends. */
+private fun segmentDistance(
+    x: Float,
+    y: Float,
+    ax: Float,
+    ay: Float,
+    bx: Float,
+    by: Float,
+): Float {
+    val dx = bx - ax
+    val dy = by - ay
+    val lengthSquared = dx * dx + dy * dy
+    if (lengthSquared <= 0f) return hypot(x - ax, y - ay)
+    val t = (((x - ax) * dx + (y - ay) * dy) / lengthSquared).coerceIn(0f, 1f)
+    return hypot(x - (ax + t * dx), y - (ay + t * dy))
 }

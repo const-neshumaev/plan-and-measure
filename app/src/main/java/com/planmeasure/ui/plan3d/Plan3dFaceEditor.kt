@@ -48,10 +48,11 @@ import com.planmeasure.plan3d.Plan3dFace
 import com.planmeasure.plan3d.Plan3dGeometry
 import com.planmeasure.plan3d.Plan3dMeasurements
 import com.planmeasure.plan3d.Plan3dOpening
-import com.planmeasure.plan3d.Plan3dOpeningBox
 import com.planmeasure.plan3d.Plan3dOpeningDimension
+import com.planmeasure.plan3d.Plan3dOpeningDimensions
 import com.planmeasure.plan3d.Plan3dOpeningKind
 import com.planmeasure.plan3d.Plan3dViewModel
+import com.planmeasure.plan3d.isSide
 import com.planmeasure.ui.components.labelRes
 import com.planmeasure.ui.plans.PlanDimensionCardOverlay
 import com.planmeasure.ui.plans.PlanViewport
@@ -59,8 +60,6 @@ import com.planmeasure.ui.plans.PlanViewportSaver
 import com.planmeasure.ui.plans.MISMATCH_MARK
 import com.planmeasure.ui.plans.planAreaText
 import com.planmeasure.units.Length
-import com.planmeasure.units.LengthInput
-import com.planmeasure.units.toCanonicalMillimeters
 
 /** What one finger does on the face canvas (ADR 0035). */
 internal enum class Plan3dFaceTool { SELECT, ADD }
@@ -104,6 +103,10 @@ internal fun Plan3dFaceEditor(
         document.openings.filter { it.edgeId == face.edgeId }
     }
     val selected = openings.firstOrNull { it.id == selectedOpeningId }
+    val selectedRect = remember(selected, face.lengthMm, face.heightMm) {
+        selected?.let { Plan3dGeometry.rect(it, face.lengthMm, face.heightMm) }
+    }
+    val unitLabel = stringResource(document.unit.labelRes())
     val measurement = remember(document, face.edgeId) {
         Plan3dMeasurements.measureFace(document, face.edgeId)
     }
@@ -124,43 +127,19 @@ internal fun Plan3dFaceEditor(
     }
 
     fun formatDimension(opening: Plan3dOpening, dimension: Plan3dOpeningDimension): String {
-        val millimeters = when (dimension) {
-            Plan3dOpeningDimension.WIDTH -> opening.widthMm
-            Plan3dOpeningDimension.HEIGHT -> opening.heightMm
-            Plan3dOpeningDimension.OFFSET -> opening.offsetMm
-            Plan3dOpeningDimension.BOTTOM -> opening.bottomMm
-        }
-        return Length.format(millimeters, document.unit)
+        val rect = Plan3dGeometry.rect(opening, face.lengthMm, face.heightMm)
+        val millimeters = Plan3dOpeningDimensions.displayedMm(rect, dimension) ?: return ""
+        return Length.format(millimeters.toString(), document.unit)
     }
 
-    // Only the edited dimension changes: the opposite side of the rectangle stays where the user
-    // put it, exactly like a typed wall length on a plan (ADR 0008, 0036).
+    // Only the edited number changes: the opposite side of the rectangle stays where the user put
+    // it, and a later measurement that no longer fits stays a label marked ≈ (ADR 0037).
     fun commitDimension() {
         val dimension = editingDimension ?: return
         val opening = openings.firstOrNull { it.id == selectedOpeningId }
         editingDimension = null
         if (opening == null) return
-        val unit = document.unit
-        val raw = dimensionDraft
-        val box = Plan3dOpeningBox(
-            offsetMm = opening.offsetMm.toDoubleOrNull() ?: return,
-            bottomMm = opening.bottomMm.toDoubleOrNull() ?: return,
-            widthMm = opening.widthMm.toDoubleOrNull() ?: return,
-            heightMm = opening.heightMm.toDoubleOrNull() ?: return,
-        )
-        val updated = when (dimension) {
-            Plan3dOpeningDimension.WIDTH ->
-                LengthInput.normalize(raw, unit)?.toDoubleOrNull()?.let { box.copy(widthMm = it) }
-            Plan3dOpeningDimension.HEIGHT ->
-                LengthInput.normalize(raw, unit)?.toDoubleOrNull()?.let { box.copy(heightMm = it) }
-            Plan3dOpeningDimension.OFFSET ->
-                LengthInput.normalizeNonNegative(raw, unit)?.toDoubleOrNull()
-                    ?.let { box.copy(offsetMm = it) }
-            Plan3dOpeningDimension.BOTTOM ->
-                LengthInput.normalizeNonNegative(raw, unit)?.toDoubleOrNull()
-                    ?.let { box.copy(bottomMm = it) }
-        } ?: return
-        viewModel.updateOpeningGeometry(opening.id, updated)
+        viewModel.setOpeningDimension(opening.id, dimension, dimensionDraft)
     }
 
     fun openDimension(opening: Plan3dOpening, dimension: Plan3dOpeningDimension, anchor: Offset) {
@@ -174,15 +153,17 @@ internal fun Plan3dFaceEditor(
     }
 
     // While the card is open and the app is in the foreground, the next reading becomes that
-    // dimension and closes the card, like a wall length on a plan (ADR 0008).
+    // number and closes the card, like a wall length on a plan (ADR 0008).
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(editingDimension, selectedOpeningId, lifecycleOwner) {
         if (editingDimension == null || selectedOpeningId == null) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             labViewModel.deviceFrames.collect { frame ->
-                val millimeters = frame.toCanonicalMillimeters() ?: return@collect
-                dimensionDraft = Length.format(millimeters, document.unit)
-                commitDimension()
+                val id = selectedOpeningId ?: return@collect
+                val dimension = editingDimension ?: return@collect
+                if (viewModel.onOpeningRangefinderFrame(id, dimension, frame)) {
+                    editingDimension = null
+                }
             }
         }
     }
@@ -262,21 +243,30 @@ internal fun Plan3dFaceEditor(
             )
             val editing = editingDimension
             if (editing != null && selected != null) {
+                val stored = Plan3dOpeningDimensions.stored(selected, editing)
+                val deviation = selectedRect?.let { rect ->
+                    Plan3dOpeningDimensions.deviationMm(rect, editing)
+                        ?.let { "${Length.format(it.toString(), document.unit)} $unitLabel" }
+                }
                 PlanDimensionCardOverlay(
                     anchor = dimensionAnchor,
                     canvasSize = canvasSize,
                     edgeId = "${selected.id}:${editing.name}",
                     value = dimensionDraft,
                     unit = document.unit,
-                    hasSavedDimension = false,
+                    hasSavedDimension = stored != null,
                     connected = connected,
-                    deviation = null,
+                    deviation = deviation,
                     onValueChange = { dimensionDraft = it },
                     onDone = {
                         commitDimension()
                         focusManager.clearFocus()
                     },
-                    onDelete = {},
+                    onDelete = {
+                        if (editing.isSide) {
+                            viewModel.removeOpeningDimension(selected.id, editing)
+                        }
+                    },
                     onClose = { commitDimension() },
                     titleRes = R.string.plan3d_dimension_title,
                     valueLabelRes = editing.labelRes(),
@@ -428,14 +418,13 @@ internal fun Plan3dFaceEditor(
             opening = selected,
             labViewModel = labViewModel,
             connected = connected,
-            onSave = { kind, offset, bottom, width, height, comment ->
+            onSave = { kind, offsetMm, sillMm, sideValuesMm, comment ->
                 viewModel.updateOpening(
                     id = selected.id,
                     kind = kind,
-                    offsetText = offset,
-                    bottomText = bottom,
-                    widthText = width,
-                    heightText = height,
+                    offsetMm = offsetMm,
+                    sillMm = sillMm,
+                    sideValuesMm = sideValuesMm,
                     comment = comment,
                 )
             },
@@ -505,8 +494,10 @@ private fun PlanFaceHeader(
 
 /** Name of the dimension as a value field label in [PlanDimensionCardOverlay]. */
 internal fun Plan3dOpeningDimension.labelRes(): Int = when (this) {
-    Plan3dOpeningDimension.WIDTH -> R.string.plan3d_opening_width
-    Plan3dOpeningDimension.HEIGHT -> R.string.plan3d_opening_height
+    Plan3dOpeningDimension.TOP -> R.string.plan3d_opening_side_top
+    Plan3dOpeningDimension.BOTTOM -> R.string.plan3d_opening_side_bottom
+    Plan3dOpeningDimension.LEFT -> R.string.plan3d_opening_side_left
+    Plan3dOpeningDimension.RIGHT -> R.string.plan3d_opening_side_right
     Plan3dOpeningDimension.OFFSET -> R.string.plan3d_opening_offset
-    Plan3dOpeningDimension.BOTTOM -> R.string.plan3d_opening_bottom
+    Plan3dOpeningDimension.SILL -> R.string.plan3d_opening_bottom
 }
