@@ -1,12 +1,40 @@
 package com.planmeasure.export
 
 import com.planmeasure.measurements.MeasurementList
+import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.survey.SurveyDocument
 
 /** Why the document was built: a single object, a folder or a whole project. */
 enum class ExportDocumentKind { PROJECT, FOLDER, OBJECT }
+
+/**
+ * Kind of a source object in an export.
+ *
+ * Export kinds are wider than [ProjectObjectKind] while 3D plans are not project objects yet: a
+ * project reference is mapped by [toExportItemKind], and a standalone 3D plan is exported through
+ * [ExportScope.Plan3d] (ADR 0038).
+ */
+enum class ExportItemKind {
+    MEASUREMENT_LIST,
+    PLAN,
+    PLAN_3D,
+    SURVEY,
+}
+
+/** Maps a project reference kind to the kind of the exported object. */
+fun ProjectObjectKind.toExportItemKind(): ExportItemKind = when (this) {
+    ProjectObjectKind.MEASUREMENT_LIST -> ExportItemKind.MEASUREMENT_LIST
+    ProjectObjectKind.PLAN -> ExportItemKind.PLAN
+    ProjectObjectKind.SURVEY -> ExportItemKind.SURVEY
+}
+
+/** Identity of an exported object inside one export. */
+data class ExportItemKey(
+    val kind: ExportItemKind,
+    val refId: String,
+)
 
 /**
  * One source object of an export.
@@ -16,24 +44,30 @@ enum class ExportDocumentKind { PROJECT, FOLDER, OBJECT }
  * objects. [name] and [id] are lifted here so ordering and naming do not depend on the concrete type.
  */
 sealed interface ExportItem {
-    val kind: ProjectObjectKind
+    val kind: ExportItemKind
     val id: String
     val name: String
 
     data class Measurements(val document: MeasurementList) : ExportItem {
-        override val kind: ProjectObjectKind = ProjectObjectKind.MEASUREMENT_LIST
+        override val kind: ExportItemKind = ExportItemKind.MEASUREMENT_LIST
         override val id: String get() = document.id
         override val name: String get() = document.name
     }
 
     data class Plan(val document: PlanDocument) : ExportItem {
-        override val kind: ProjectObjectKind = ProjectObjectKind.PLAN
+        override val kind: ExportItemKind = ExportItemKind.PLAN
+        override val id: String get() = document.id
+        override val name: String get() = document.name
+    }
+
+    data class Plan3d(val document: Plan3dDocument) : ExportItem {
+        override val kind: ExportItemKind = ExportItemKind.PLAN_3D
         override val id: String get() = document.id
         override val name: String get() = document.name
     }
 
     data class Survey(val document: SurveyDocument) : ExportItem {
-        override val kind: ProjectObjectKind = ProjectObjectKind.SURVEY
+        override val kind: ExportItemKind = ExportItemKind.SURVEY
         override val id: String get() = document.id
         override val name: String get() = document.name
     }
@@ -41,7 +75,7 @@ sealed interface ExportItem {
 
 /** Objects of one kind inside a folder, in the order they should appear. */
 data class ExportGroup(
-    val kind: ProjectObjectKind,
+    val kind: ExportItemKind,
     val items: List<ExportItem>,
 )
 

@@ -1,6 +1,7 @@
 package com.planmeasure.export
 
 import com.planmeasure.measurements.MeasurementList
+import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.projects.ProjectDocument
 import com.planmeasure.projects.ProjectFolder
@@ -15,6 +16,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExportComposerTest {
+
+    @Test
+    fun plan3dObjectScopeExportsPlan3dWithoutProject() {
+        val plan3d = Plan3dDocument(
+            id = "plan3d",
+            name = "Кухня 3D",
+            createdAt = 1L,
+            base = PlanDocument(id = "base", name = "Кухня", createdAt = 1L),
+        )
+
+        val document = ExportComposer.compose(
+            scope = ExportScope.Plan3d("plan3d"),
+            projects = emptyList(),
+            measurementLists = emptyList(),
+            plans = emptyList(),
+            surveys = emptyList(),
+            plans3d = listOf(plan3d),
+        )
+
+        assertNotNull(document)
+        assertEquals(ExportDocumentKind.OBJECT, document!!.kind)
+        assertEquals("Кухня 3D", document.title)
+        assertNull(document.projectName)
+        assertTrue(document.folderPath.isEmpty())
+        assertEquals(ExportItemKind.PLAN_3D, document.items.single().kind)
+        assertEquals("plan3d", document.items.single().id)
+    }
+
+    @Test
+    fun missingPlan3dReturnsNull() {
+        val document = ExportComposer.compose(
+            scope = ExportScope.Plan3d("missing"),
+            projects = emptyList(),
+            measurementLists = emptyList(),
+            plans = emptyList(),
+            surveys = emptyList(),
+            plans3d = emptyList(),
+        )
+
+        assertNull(document)
+    }
 
     @Test
     fun projectScopeGroupsOwnObjectsBeforeSubfolders() {
@@ -43,7 +85,7 @@ class ExportComposerTest {
         val root = document!!.sections.single()
         assertEquals("", root.title)
         assertEquals(
-            listOf(ProjectObjectKind.MEASUREMENT_LIST, ProjectObjectKind.PLAN),
+            listOf(ExportItemKind.MEASUREMENT_LIST, ExportItemKind.PLAN),
             root.groups.map { it.kind },
         )
         assertEquals(listOf("Замеры"), root.groups[0].items.map { it.name })
@@ -52,7 +94,7 @@ class ExportComposerTest {
         val living = root.children.single()
         assertEquals("Гостиная", living.title)
         assertEquals(
-            listOf(ProjectObjectKind.PLAN, ProjectObjectKind.SURVEY),
+            listOf(ExportItemKind.PLAN, ExportItemKind.SURVEY),
             living.groups.map { it.kind },
         )
         assertEquals(listOf("План кухни"), living.groups[0].items.map { it.name })

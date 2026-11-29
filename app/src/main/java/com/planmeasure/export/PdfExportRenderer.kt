@@ -12,13 +12,28 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import com.planmeasure.R
+import com.planmeasure.plan3d.Plan3dCalculation
+import com.planmeasure.plan3d.Plan3dCalculationKind
+import com.planmeasure.plan3d.Plan3dDocument
+import com.planmeasure.plan3d.Plan3dFaceKind
+import com.planmeasure.plan3d.Plan3dGeometry
+import com.planmeasure.plan3d.Plan3dMeasurements
+import com.planmeasure.plan3d.Plan3dOpening
+import com.planmeasure.plan3d.Plan3dOpeningDimension
+import com.planmeasure.plan3d.Plan3dOpeningDimensions
+import com.planmeasure.plan3d.Plan3dOpeningKind
+import com.planmeasure.plan3d.Plan3dOpeningRect
+import com.planmeasure.plan3d.Plan3dProjectedFace
+import com.planmeasure.plan3d.Plan3dProjection
+import com.planmeasure.plan3d.Plan3dSide
+import com.planmeasure.plan3d.Plan3dViewport
+import com.planmeasure.plan3d.ScreenPoint
 import com.planmeasure.plans.PlanCalculation
 import com.planmeasure.plans.PlanCalculationKind
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.plans.PlanMeasurements
 import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanScale
-import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.survey.SURVEY_PHOTOS_DIRECTORY
 import com.planmeasure.survey.SurveyDimension
 import com.planmeasure.survey.SurveyDocument
@@ -76,6 +91,30 @@ private data class TableColumn(
     val title: String,
     val weight: Float,
     val align: Paint.Align = Paint.Align.LEFT,
+)
+
+/** A projected 3D scene with the screen bounds used to fit it into a sheet. */
+private class Plan3dSheetScene(
+    val faces: List<Plan3dProjectedFace>,
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+) {
+    val aspect: Float
+        get() {
+            val width = maxX - minX
+            val height = maxY - minY
+            return if (width <= 0f || height <= 0f) 1f else width / height
+        }
+}
+
+/** One row of the openings table: the opening, its wall and any problem worth printing. */
+private data class Plan3dOpeningRow(
+    val opening: Plan3dOpening,
+    val rect: Plan3dOpeningRect?,
+    val wall: Int?,
+    val note: String?,
 )
 
 /** A dimension label: the text to draw and the wall geometry used to place it. */
@@ -136,6 +175,9 @@ private class PdfWriter(
     private val labelBackgroundPaint = fillPaint(Color.WHITE)
     private val markerFillPaint = fillPaint(Color.WHITE)
     private val markerStrokePaint = strokePaint(Color.BLACK, 0.9f)
+    private val plan3dWallFillPaint = fillPaint(PLAN3D_WALL_FILL)
+    private val plan3dTopFillPaint = fillPaint(PLAN3D_TOP_FILL)
+    private val plan3dOutlinePaint = strokePaint(Color.BLACK, 0.7f)
     private val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val photoPlaceholderPaint = fillPaint(PLACEHOLDER)
     private val sketchHaloPaint = strokePaint(Color.WHITE, 4f, cap = Paint.Cap.ROUND)
@@ -177,6 +219,7 @@ private class PdfWriter(
         when (item) {
             is ExportItem.Measurements -> renderMeasurementList(item)
             is ExportItem.Plan -> renderPlan(item)
+            is ExportItem.Plan3d -> renderPlan3d(item)
             is ExportItem.Survey -> renderSurvey(item)
         }
     }
@@ -348,6 +391,393 @@ private class PdfWriter(
             top = drawTableRow(canvas(), columns, widths, cells, top, bodyPaint)
         }
         finishPage()
+    }
+
+    /**
+     * A 3D plan sheet: height, a fixed isometric view, then openings and surface calculations.
+     *
+     * The orbit view of the editor is not stored and is not printed; every sheet uses the same
+     * camera and the full model, without the cut-away, so exports of one plan are comparable
+     * (ADR 0038). The view has no dimension labels, therefore its height never has to grow for
+     * labels and stays at the plan share of the free sheet.
+     */
+    private fun renderPlan3d(item: ExportItem.Plan3d) {
+        val plan = item.document
+        var top = beginObjectPage(item)
+        top = drawTextBlock(
+            canvas(),
+            plan3dHeightText(plan),
+            smallPaint,
+            contentLeft,
+            top + 2f,
+            contentWidth,
+        ) + 4f
+
+        val contentTop = top + 6f
+        val scene = plan3dScene(plan)
+        val openings = plan3dOpenings(plan)
+        val openingColumns = openingColumns(plan.unit)
+        val openingWidths = columnWidths(openingColumns)
+        val openingRows = openings.mapIndexed { index, row -> openingCells(index, row, plan.unit) }
+        val openingHeights = openingRows.map {
+            tableRowHeight(it, openingWidths, smallPaint)
+        }
+        val calculations = plan.calculations
+        val calculationColumns = calculationColumns()
+        val calculationWidths = columnWidths(calculationColumns)
+        val calculationHeights = calculations.indices.map { index ->
+            tableRowHeight(plan3dCalculationCells(plan, index), calculationWidths, bodyPaint)
+        }
+
+        var y = contentTop
+        if (scene != null) {
+            val firstTable = when {
+                openingHeights.isNotEmpty() -> openingHeights
+                calculationHeights.isNotEmpty() -> calculationHeights
+                else -> emptyList()
+            }
+            val layout = SheetPageLayoutCalculator.calculate(
+                availableHeight = (contentBottom - contentTop).coerceAtLeast(0f),
+                contentWidth = contentWidth,
+                imageAspect = layoutAspect(scene.aspect),
+                baseShare = PLAN_IMAGE_SHARE,
+                minImageHeight = MIN_IMAGE_HEIGHT,
+                headingHeight = if (firstTable.isNotEmpty()) lineHeight(boldPaint) + 6f else 0f,
+                headerHeight = when {
+                    openingHeights.isNotEmpty() ->
+                        tableHeaderHeight(openingColumns, openingWidths, boldPaint)
+
+                    calculationHeights.isNotEmpty() ->
+                        tableHeaderHeight(calculationColumns, calculationWidths, boldPaint)
+
+                    else -> 0f
+                },
+                rowHeights = firstTable,
+                gap = PLAN_SECTION_GAP,
+            )
+            val imageBox = RectF(
+                contentLeft,
+                contentTop,
+                contentRight,
+                contentTop + layout.imageHeight,
+            )
+            drawPlan3dScene(canvas(), scene, imageBox)
+            y = imageBox.bottom + PLAN_SECTION_GAP
+        }
+
+        if (openingRows.isNotEmpty()) {
+            val heading = context.getString(R.string.export_openings)
+            val headerHeight = tableHeaderHeight(openingColumns, openingWidths, boldPaint)
+            val headingHeight = lineHeight(boldPaint) + 6f
+            if (y + headingHeight + headerHeight + openingHeights.first() > contentBottom) {
+                finishPage()
+                y = beginObjectPage(item, continuation = true, subtitle = heading)
+            } else {
+                y = drawTextBlock(canvas(), heading, boldPaint, contentLeft, y, contentWidth) + 4f
+            }
+            y = drawTableHeader(canvas(), openingColumns, openingWidths, y, boldPaint)
+            openingRows.forEachIndexed { index, cells ->
+                if (y + openingHeights[index] > contentBottom) {
+                    finishPage()
+                    y = beginObjectPage(item, continuation = true, subtitle = heading)
+                    y = drawTableHeader(canvas(), openingColumns, openingWidths, y, boldPaint)
+                }
+                y = drawTableRow(canvas(), openingColumns, openingWidths, cells, y, smallPaint)
+            }
+            y += PLAN_SECTION_GAP
+        }
+
+        if (calculations.isNotEmpty()) {
+            val heading = context.getString(R.string.export_calculations)
+            val headerHeight = tableHeaderHeight(calculationColumns, calculationWidths, boldPaint)
+            val headingHeight = lineHeight(boldPaint) + 6f
+            if (y + headingHeight + headerHeight + calculationHeights.first() > contentBottom) {
+                finishPage()
+                y = beginObjectPage(item, continuation = true, subtitle = heading)
+            } else {
+                y = drawTextBlock(canvas(), heading, boldPaint, contentLeft, y, contentWidth) + 4f
+            }
+            y = drawTableHeader(canvas(), calculationColumns, calculationWidths, y, boldPaint)
+            calculations.indices.forEach { index ->
+                if (y + calculationHeights[index] > contentBottom) {
+                    finishPage()
+                    y = beginObjectPage(item, continuation = true, subtitle = heading)
+                    y = drawTableHeader(canvas(), calculationColumns, calculationWidths, y, boldPaint)
+                }
+                y = drawTableRow(
+                    canvas(),
+                    calculationColumns,
+                    calculationWidths,
+                    plan3dCalculationCells(plan, index),
+                    y,
+                    bodyPaint,
+                )
+            }
+        }
+        finishPage()
+    }
+
+    private fun plan3dHeightText(plan: Plan3dDocument): String {
+        val height = plan.heightMm?.toDoubleOrNull()
+        val scale = plan.base.mmPerUnit
+        return when {
+            height == null || !height.isFinite() || height <= 0.0 ->
+                context.getString(R.string.plan3d_not_raised)
+
+            scale == null || !scale.isFinite() || scale <= 0.0 ->
+                context.getString(R.string.plan3d_error_no_scale)
+
+            else -> context.getString(
+                R.string.plan3d_height_details,
+                lengthText(height, plan.unit),
+            )
+        }
+    }
+
+    private fun openingColumns(unit: LengthUnit): List<TableColumn> = listOf(
+        TableColumn(context.getString(R.string.export_number), 0.045f, Paint.Align.RIGHT),
+        TableColumn(context.getString(R.string.export_wall), 0.075f, Paint.Align.RIGHT),
+        TableColumn(context.getString(R.string.export_kind), 0.08f),
+        dimensionColumn(R.string.plan3d_opening_offset, unit, 0.09f),
+        dimensionColumn(R.string.plan3d_opening_bottom, unit, 0.09f),
+        dimensionColumn(R.string.export_width, unit, 0.075f),
+        dimensionColumn(R.string.export_height, unit, 0.075f),
+        dimensionColumn(R.string.plan3d_opening_side_top, unit, 0.085f),
+        dimensionColumn(R.string.plan3d_opening_side_bottom, unit, 0.085f),
+        dimensionColumn(R.string.plan3d_opening_side_left, unit, 0.08f),
+        dimensionColumn(R.string.plan3d_opening_side_right, unit, 0.08f),
+        TableColumn(context.getString(R.string.export_comment), 0.14f),
+    )
+
+    private fun dimensionColumn(labelRes: Int, unit: LengthUnit, weight: Float): TableColumn =
+        TableColumn(
+            context.getString(
+                R.string.export_dimension_header,
+                context.getString(labelRes),
+                unitLabel(unit),
+            ),
+            weight,
+            Paint.Align.RIGHT,
+        )
+
+    private fun openingCells(
+        index: Int,
+        row: Plan3dOpeningRow,
+        unit: LengthUnit,
+    ): List<String> {
+        val opening = row.opening
+        val rect = row.rect
+        return listOf(
+            (index + 1).toString(),
+            row.wall?.toString() ?: EMPTY_CELL,
+            openingKindLabel(opening.kind),
+            lengthCell(rect?.offsetMm ?: opening.offsetMm.toDoubleOrNull(), unit),
+            lengthCell(rect?.bottomMm ?: opening.bottomMm.toDoubleOrNull(), unit),
+            lengthCell(rect?.widthMm ?: opening.widthMm.toDoubleOrNull(), unit),
+            lengthCell(rect?.heightMm ?: opening.heightMm.toDoubleOrNull(), unit),
+            sideCell(row, Plan3dSide.TOP, unit),
+            sideCell(row, Plan3dSide.BOTTOM, unit),
+            sideCell(row, Plan3dSide.LEFT, unit),
+            sideCell(row, Plan3dSide.RIGHT, unit),
+            commentCell(row),
+        )
+    }
+
+    private fun sideCell(row: Plan3dOpeningRow, side: Plan3dSide, unit: LengthUnit): String {
+        val dimension = when (side) {
+            Plan3dSide.TOP -> Plan3dOpeningDimension.TOP
+            Plan3dSide.BOTTOM -> Plan3dOpeningDimension.BOTTOM
+            Plan3dSide.LEFT -> Plan3dOpeningDimension.LEFT
+            Plan3dSide.RIGHT -> Plan3dOpeningDimension.RIGHT
+        }
+        val rect = row.rect
+        val value = if (rect != null) {
+            Plan3dOpeningDimensions.displayedMm(rect, dimension)
+        } else {
+            when (side) {
+                Plan3dSide.TOP, Plan3dSide.BOTTOM -> row.opening.widthMm.toDoubleOrNull()
+                Plan3dSide.LEFT, Plan3dSide.RIGHT -> row.opening.heightMm.toDoubleOrNull()
+            }
+        }
+        val text = lengthCell(value, unit)
+        val mismatched = rect != null && Plan3dOpeningDimensions.isMismatched(rect, dimension)
+        return if (mismatched) "≈ $text" else text
+    }
+
+    private fun commentCell(row: Plan3dOpeningRow): String = listOfNotNull(
+        row.note,
+        row.opening.comment.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+
+    private fun lengthCell(millimeters: Double?, unit: LengthUnit): String {
+        if (millimeters == null || !millimeters.isFinite()) return EMPTY_CELL
+        return Length.format(Length.canonical(BigDecimal.valueOf(millimeters)), unit)
+    }
+
+    private fun openingKindLabel(kind: Plan3dOpeningKind): String = context.getString(
+        when (kind) {
+            Plan3dOpeningKind.WINDOW -> R.string.plan3d_add_window
+            Plan3dOpeningKind.DOOR -> R.string.plan3d_add_door
+            Plan3dOpeningKind.OPENING -> R.string.plan3d_add_hole
+        },
+    )
+
+    private fun plan3dCalculationCells(plan: Plan3dDocument, index: Int): List<String> {
+        val calculation = plan.calculations[index]
+        return listOf(
+            (index + 1).toString(),
+            calculation.name,
+            plan3dCalculationKindLabel(calculation.kind),
+            plan3dCalculationResult(plan, calculation),
+            calculation.comment,
+        )
+    }
+
+    private fun plan3dCalculationKindLabel(kind: Plan3dCalculationKind): String =
+        context.getString(
+            when (kind) {
+                Plan3dCalculationKind.WALLS -> R.string.plan3d_calculation_walls
+                Plan3dCalculationKind.FLOOR -> R.string.plan3d_calculation_floor
+                Plan3dCalculationKind.CEILING -> R.string.plan3d_calculation_ceiling
+            },
+        )
+
+    private fun plan3dCalculationResult(
+        plan: Plan3dDocument,
+        calculation: Plan3dCalculation,
+    ): String {
+        val result = Plan3dMeasurements.evaluate(plan, calculation)
+        if (!result.valid) return context.getString(R.string.export_unavailable)
+        val prefix = if (result.mismatched) "≈ " else ""
+        return when (calculation.kind) {
+            Plan3dCalculationKind.WALLS ->
+                prefix + areaText(result.areaSquareMillimeters, plan.unit)
+
+            Plan3dCalculationKind.FLOOR,
+            Plan3dCalculationKind.CEILING,
+            -> {
+                val surface = Plan3dMeasurements.measureSurface(plan, calculation.kind)
+                if (surface == null) {
+                    context.getString(R.string.export_unavailable)
+                } else {
+                    prefix + context.getString(
+                        R.string.plan_calculation_area_meta,
+                        areaText(result.areaSquareMillimeters, plan.unit),
+                        lengthText(surface.perimeterMillimeters, plan.unit),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun plan3dOpenings(plan: Plan3dDocument): List<Plan3dOpeningRow> {
+        val faces = Plan3dGeometry.faces(plan)
+        val facesByEdge = faces.associateBy { it.edgeId }
+        val overlapIds = faces
+            .flatMap { face -> Plan3dGeometry.openingRects(plan, face) }
+            .groupBy { it.opening.edgeId }
+            .values
+            .flatMap { Plan3dGeometry.overlappingOpeningIds(it) }
+            .toSet()
+        return plan.openings
+            .map { opening ->
+                val face = facesByEdge[opening.edgeId]
+                val rect = face?.let { Plan3dGeometry.rect(opening, it.lengthMm, it.heightMm) }
+                val notes = buildList {
+                    if (rect != null && !rect.isValid) {
+                        add(context.getString(R.string.export_opening_invalid))
+                    }
+                    if (opening.id in overlapIds) {
+                        add(context.getString(R.string.plan3d_opening_overlap))
+                    }
+                }
+                Plan3dOpeningRow(
+                    opening = opening,
+                    rect = rect,
+                    wall = Plan3dGeometry.faceIndex(plan, opening.edgeId)?.plus(1)
+                        ?: plan.base.edges.indexOfFirst { it.id == opening.edgeId }
+                            .takeIf { it >= 0 }
+                            ?.plus(1),
+                    note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+                )
+            }
+            .sortedWith(
+                compareBy<Plan3dOpeningRow> { it.wall ?: Int.MAX_VALUE }
+                    .thenBy { it.opening.offsetMm.toDoubleOrNull() ?: 0.0 }
+                    .thenBy { it.opening.id },
+            )
+    }
+
+    private fun plan3dScene(plan: Plan3dDocument): Plan3dSheetScene? {
+        if (!plan.isRaised) return null
+        val faces = Plan3dProjection.projectedScene(
+            document = plan,
+            viewport = PLAN3D_VIEWPORT,
+            width = PLAN3D_PROJECTION_SIZE,
+            height = PLAN3D_PROJECTION_SIZE,
+            cutaway = false,
+        )
+        if (faces.isEmpty()) return null
+        val points = buildList {
+            faces.forEach { face ->
+                addAll(face.outer)
+                face.holes.forEach { hole -> addAll(hole) }
+                face.outline.forEach { loop -> addAll(loop) }
+            }
+        }
+        if (points.isEmpty()) return null
+        return Plan3dSheetScene(
+            faces = faces,
+            minX = points.minOf { it.x },
+            maxX = points.maxOf { it.x },
+            minY = points.minOf { it.y },
+            maxY = points.maxOf { it.y },
+        )
+    }
+
+    /** Fits the projected model into [rect] preserving proportions and draws faces far to near. */
+    private fun drawPlan3dScene(canvas: Canvas, scene: Plan3dSheetScene, rect: RectF) {
+        val width = scene.maxX - scene.minX
+        val height = scene.maxY - scene.minY
+        if (width <= 0f || height <= 0f || rect.width() <= 0f || rect.height() <= 0f) return
+        val box = RectF(rect)
+        box.inset(4f, 4f)
+        if (box.width() <= 0f || box.height() <= 0f) return
+        val scale = min(box.width() / width, box.height() / height)
+        val left = box.left + (box.width() - width * scale) / 2f
+        val top = box.top + (box.height() - height * scale) / 2f
+        fun point(point: ScreenPoint): PointF = PointF(
+            left + (point.x - scene.minX) * scale,
+            top + (point.y - scene.minY) * scale,
+        )
+
+        canvas.save()
+        canvas.clipRect(rect)
+        scene.faces.forEach { face ->
+            val fill = when (face.face.kind) {
+                Plan3dFaceKind.WALL -> plan3dWallFillPaint
+                Plan3dFaceKind.TOP -> plan3dTopFillPaint
+                Plan3dFaceKind.BOTTOM -> areaFillPaint
+            }
+            val path = Path().apply {
+                addLoop(face.outer.map(::point))
+                face.holes.forEach { hole -> addLoop(hole.map(::point)) }
+                fillType = Path.FillType.EVEN_ODD
+            }
+            if (!path.isEmpty) canvas.drawPath(path, fill)
+            val outline = Path().apply {
+                face.outline.forEach { loop -> addLoop(loop.map(::point)) }
+            }
+            if (!outline.isEmpty) canvas.drawPath(outline, plan3dOutlinePaint)
+        }
+        canvas.restore()
+    }
+
+    private fun Path.addLoop(points: List<PointF>) {
+        if (points.size < 2) return
+        moveTo(points[0].x, points[0].y)
+        for (index in 1 until points.size) lineTo(points[index].x, points[index].y)
+        close()
     }
 
     private fun calculationColumns(): List<TableColumn> = listOf(
@@ -648,9 +1078,9 @@ private class PdfWriter(
         val counts = countByKind(document.sections)
         y += 4f
         listOf(
-            ProjectObjectKind.MEASUREMENT_LIST to R.string.section_measurements,
-            ProjectObjectKind.PLAN to R.string.section_plans,
-            ProjectObjectKind.SURVEY to R.string.section_capture,
+            ExportItemKind.MEASUREMENT_LIST to R.string.section_measurements,
+            ExportItemKind.PLAN to R.string.section_plans,
+            ExportItemKind.SURVEY to R.string.section_capture,
         ).forEach { (kind, titleRes) ->
             y = drawTextBlock(
                 canvas,
@@ -1146,11 +1576,13 @@ private class PdfWriter(
         val unit = when (item) {
             is ExportItem.Measurements -> item.document.unit
             is ExportItem.Plan -> item.document.unit
+            is ExportItem.Plan3d -> item.document.unit
             is ExportItem.Survey -> item.document.unit
         }
         val updatedAt = when (item) {
             is ExportItem.Measurements -> item.document.updatedAt
             is ExportItem.Plan -> item.document.updatedAt
+            is ExportItem.Plan3d -> item.document.updatedAt
             is ExportItem.Survey -> item.document.updatedAt
         }
         return context.getString(
@@ -1240,8 +1672,8 @@ private class PdfWriter(
         )
     }
 
-    private fun countByKind(sections: List<ExportSection>): Map<ProjectObjectKind, Int> {
-        val counts = mutableMapOf<ProjectObjectKind, Int>()
+    private fun countByKind(sections: List<ExportSection>): Map<ExportItemKind, Int> {
+        val counts = mutableMapOf<ExportItemKind, Int>()
         fun walk(section: ExportSection) {
             section.groups.forEach { group ->
                 counts[group.kind] = (counts[group.kind] ?: 0) + group.items.size
@@ -1252,18 +1684,20 @@ private class PdfWriter(
         return counts
     }
 
-    private fun groupTitle(kind: ProjectObjectKind): String = context.getString(
+    private fun groupTitle(kind: ExportItemKind): String = context.getString(
         when (kind) {
-            ProjectObjectKind.MEASUREMENT_LIST -> R.string.section_measurements
-            ProjectObjectKind.PLAN -> R.string.section_plans
-            ProjectObjectKind.SURVEY -> R.string.section_capture
+            ExportItemKind.MEASUREMENT_LIST -> R.string.section_measurements
+            ExportItemKind.PLAN -> R.string.section_plans
+            ExportItemKind.PLAN_3D -> R.string.section_plan3d
+            ExportItemKind.SURVEY -> R.string.section_capture
         },
     )
 
-    private fun kindLabel(kind: ProjectObjectKind): Int = when (kind) {
-        ProjectObjectKind.MEASUREMENT_LIST -> R.string.export_kind_measurements
-        ProjectObjectKind.PLAN -> R.string.export_kind_plan
-        ProjectObjectKind.SURVEY -> R.string.export_kind_survey
+    private fun kindLabel(kind: ExportItemKind): Int = when (kind) {
+        ExportItemKind.MEASUREMENT_LIST -> R.string.export_kind_measurements
+        ExportItemKind.PLAN -> R.string.export_kind_plan
+        ExportItemKind.PLAN_3D -> R.string.export_kind_plan3d
+        ExportItemKind.SURVEY -> R.string.export_kind_survey
     }
 
     private fun calculationKindLabel(kind: PlanCalculationKind): String = context.getString(
@@ -1378,8 +1812,11 @@ private class PdfWriter(
         val AREA_FILL = Color.rgb(226, 226, 226)
         val LENGTH_HIGHLIGHT = Color.rgb(210, 210, 210)
         val PLACEHOLDER = Color.rgb(244, 244, 244)
+        val PLAN3D_WALL_FILL = Color.rgb(238, 238, 238)
+        val PLAN3D_TOP_FILL = Color.rgb(248, 248, 248)
         const val MAX_PHOTO_SIDE = 1600
         const val MIN_IMAGE_HEIGHT = 150f
+        const val PLAN3D_PROJECTION_SIZE = 1000f
 
         /** Share of the free sheet a plan starts at: line art needs a little more room. */
         const val PLAN_IMAGE_SHARE = 0.5f
@@ -1390,6 +1827,10 @@ private class PdfWriter(
         /** Aspect beyond this is clamped for layout; the image still keeps its real proportions. */
         const val MAX_IMAGE_ASPECT = 8f
         const val PLAN_SECTION_GAP = 14f
+        const val EMPTY_CELL = "—"
+
+        /** Fixed view used to print every 3D plan: the editor's orbit is never written to the file. */
+        val PLAN3D_VIEWPORT = Plan3dViewport(yawDeg = -55f, pitchDeg = 28f, distanceFactor = 2.4f)
 
         fun textPaint(
             size: Float,

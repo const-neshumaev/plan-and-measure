@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,9 +58,11 @@ import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
 import com.planmeasure.ui.components.formatUpdatedAt
 import com.planmeasure.ui.components.labelRes
+import com.planmeasure.ui.export.rememberPlan3dExporter
 import com.planmeasure.ui.plans.PlanThumbnail
 import com.planmeasure.units.Length
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Saved 3D plans with previews; the entry point of the 3D plan section. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +76,10 @@ fun Plan3dListsScreen(
     val plans by viewModel.plans.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val exportPlan = rememberPlan3dExporter { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultName = stringResource(R.string.plan3d_default_name, defaultTimestamp)
@@ -154,6 +161,7 @@ fun Plan3dListsScreen(
                         plan = plan,
                         locale = locale,
                         onOpen = { viewModel.open(plan.id) },
+                        onExport = { exportPlan(plan) },
                         onRename = { renaming = plan },
                         onDelete = { deleting = plan },
                     )
@@ -219,6 +227,7 @@ private fun Plan3dRow(
     plan: Plan3dDocument,
     locale: Locale,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -312,6 +321,19 @@ private fun Plan3dRow(
                         onClick = {
                             menuOpen = false
                             onOpen()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_export)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_export),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onExport()
                         },
                     )
                     DropdownMenuItem(

@@ -71,4 +71,7 @@ private fun projectFor(scope: ExportScope, projects: List<ProjectDocument>): Pro
         is ExportScope.Object -> projects.firstOrNull { project ->
             project.objects.any { it.kind == scope.kind && it.refId == scope.refId }
         }
+
+        // A 3D plan is not a project object yet and is exported by its own handler.
+        is ExportScope.Plan3d -> null
     }

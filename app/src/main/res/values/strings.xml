@@ -357,6 +357,12 @@
     <string name="export_plan_unscaled">Scale not set</string>
 
     <string name="export_calculations">Calculations</string>
+    <string name="export_openings">Openings</string>
+    <string name="export_wall">Wall</string>
+    <string name="export_width">Width</string>
+    <string name="export_height">Height</string>
+    <string name="export_dimension_header">%1$s, %2$s</string>
+    <string name="export_opening_invalid">Does not fit the wall</string>
     <string name="export_survey_labels">Dimensions</string>
     <string name="export_continued_title">%1$s (continued)</string>
     <string name="export_meta">%1$s · updated %2$s</string>
@@ -369,6 +375,7 @@
     <string name="export_result">Result</string>
     <string name="export_kind_measurements">Measurement list</string>
     <string name="export_kind_plan">Plan</string>
+    <string name="export_kind_plan3d">3D plan</string>
     <string name="export_kind_survey">Photo sketch</string>
     <string name="export_unavailable">Unavailable</string>
 

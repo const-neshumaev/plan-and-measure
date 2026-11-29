@@ -72,6 +72,7 @@ import com.planmeasure.plans.RectifyResult
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.UnitBar
 import com.planmeasure.ui.components.labelRes
+import com.planmeasure.ui.export.rememberPlan3dExporter
 import com.planmeasure.ui.plans.PlanConnectBanner
 import com.planmeasure.ui.plans.PlanDimensionCardOverlay
 import com.planmeasure.ui.plans.MISMATCH_MARK
@@ -115,6 +116,9 @@ fun Plan3dEditorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val exportPlan = rememberPlan3dExporter { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val gattState by labViewModel.gattState.collectAsState()
     val canUndo by viewModel.canUndo.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -516,6 +520,20 @@ fun Plan3dEditorScreen(
                                 )
                             }
                             HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_export)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_export),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    commitBaseDimension()
+                                    exportPlan(viewModel.openPlan.value ?: plan)
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_rename)) },
                                 leadingIcon = {
