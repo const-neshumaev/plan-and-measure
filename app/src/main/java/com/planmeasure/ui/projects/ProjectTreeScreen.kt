@@ -66,6 +66,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -79,6 +80,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.MeasurementListSummary
 import com.planmeasure.measurements.MeasurementsViewModel
 import com.planmeasure.plans.PlanDocument
@@ -98,6 +101,7 @@ import com.planmeasure.survey.SurveyViewModel
 import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
+import com.planmeasure.ui.export.rememberPdfExportController
 import com.planmeasure.ui.plans.PlanThumbnail
 import com.planmeasure.ui.survey.SurveyThumbnail
 import kotlin.math.roundToInt
@@ -124,6 +128,7 @@ fun ProjectTreeScreen(
     onOpenObject: (ProjectObjectRef) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultFolderName = stringResource(R.string.project_folder_default_name, defaultTimestamp)
@@ -207,6 +212,29 @@ fun ProjectTreeScreen(
 
     val listState = rememberLazyListState()
     val dragScope = rememberCoroutineScope()
+    val exportController = rememberPdfExportController { message ->
+        dragScope.launch { snackbarHostState.showSnackbar(message) }
+    }
+    // Measurement list summaries do not contain measurements, so only the lists that belong to
+    // the requested scope are loaded before the document is composed.
+    val exportScope: (ExportScope) -> Unit = { scope ->
+        dragScope.launch {
+            val ids = ExportComposer.measurementListIds(scope, project)
+            val lists = measurementsViewModel.loadDocuments(ids)
+            val document = ExportComposer.compose(
+                scope = scope,
+                projects = projects,
+                measurementLists = lists,
+                plans = plans,
+                surveys = surveys,
+            )
+            if (document == null) {
+                snackbarHostState.showSnackbar(context.getString(R.string.export_nothing))
+            } else {
+                exportController.export(document)
+            }
+        }
+    }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val invalidDropMessage = stringResource(R.string.project_drag_invalid)
@@ -395,6 +423,19 @@ fun ProjectTreeScreen(
                             expanded = topMenuOpen,
                             onDismissRequest = { topMenuOpen = false },
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_export)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_export),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    topMenuOpen = false
+                                    exportScope(ExportScope.Project(project.id))
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_rename)) },
                                 leadingIcon = {
@@ -645,6 +686,9 @@ fun ProjectTreeScreen(
                                 onAddSurvey = {
                                     openAddObject(entry.folder.id, ProjectObjectKind.SURVEY)
                                 },
+                                onExport = {
+                                    exportScope(ExportScope.Folder(project.id, entry.folder.id))
+                                },
                                 onRename = { renamingFolder = entry.folder },
                                 onMove = { movingFolder = entry.folder },
                                 onDelete = { deletingFolder = entry.folder },
@@ -712,6 +756,9 @@ fun ProjectTreeScreen(
                                         previous is ProjectTree.Entry.ObjectEntry &&
                                         previous.ref.folderId == ref.folderId,
                                     onOpen = { if (!clicksSuppressed()) onOpenObject(ref) },
+                                    onExport = {
+                                        exportScope(ExportScope.Object(ref.kind, ref.refId))
+                                    },
                                     onRename = { renamingObject = ref },
                                     onConvert = { convertingSurvey = surveyById[ref.refId] },
                                     onMove = { movingObject = ref },
@@ -1258,6 +1305,7 @@ private fun FolderRow(
     onAddList: () -> Unit,
     onAddPlan: () -> Unit,
     onAddSurvey: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -1327,6 +1375,7 @@ private fun FolderRow(
                     onAddList = onAddList,
                     onAddPlan = onAddPlan,
                     onAddSurvey = onAddSurvey,
+                    onExport = onExport,
                     onRename = onRename,
                     onMove = onMove,
                     onDelete = onDelete,
@@ -1344,6 +1393,7 @@ private fun FolderMenuButton(
     onAddList: () -> Unit,
     onAddPlan: () -> Unit,
     onAddSurvey: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -1402,6 +1452,14 @@ private fun FolderMenuButton(
                 },
             )
             ProjectMenuItem(
+                icon = R.drawable.ic_export,
+                labelRes = R.string.action_export,
+                onClick = {
+                    menuOpen = false
+                    onExport()
+                },
+            )
+            ProjectMenuItem(
                 icon = R.drawable.ic_edit,
                 labelRes = R.string.action_rename,
                 onClick = {
@@ -1447,6 +1505,7 @@ private fun ObjectRow(
     dimmed: Boolean,
     showDivider: Boolean,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onConvert: () -> Unit,
     onMove: () -> Unit,
@@ -1554,6 +1613,7 @@ private fun ObjectRow(
                     }
                     ObjectMenuButton(
                         onOpen = onOpen,
+                        onExport = onExport,
                         onRename = onRename,
                         showConvert = ref.kind == ProjectObjectKind.SURVEY &&
                             survey?.hasSketch == true,
@@ -1571,6 +1631,7 @@ private fun ObjectRow(
 @Composable
 private fun ObjectMenuButton(
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     showConvert: Boolean,
     onConvert: () -> Unit,
@@ -1597,6 +1658,14 @@ private fun ObjectMenuButton(
                 onClick = {
                     menuOpen = false
                     onOpen()
+                },
+            )
+            ProjectMenuItem(
+                icon = R.drawable.ic_export,
+                labelRes = R.string.action_export,
+                onClick = {
+                    menuOpen = false
+                    onExport()
                 },
             )
             ProjectMenuItem(

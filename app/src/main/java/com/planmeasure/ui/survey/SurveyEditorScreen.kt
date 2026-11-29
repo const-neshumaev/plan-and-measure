@@ -41,6 +41,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,6 +64,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
+import com.planmeasure.projects.ProjectObjectKind
+import com.planmeasure.ui.export.rememberPdfExportController
 import com.planmeasure.ui.plans.PlanViewport
 import com.planmeasure.ui.plans.PlanViewportSaver
 import com.planmeasure.ui.plans.SheetMargin
@@ -73,6 +78,7 @@ import com.planmeasure.ui.components.ConnectBanner
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.UnitBar
 import com.planmeasure.ui.components.defaultNameTimestamp
+import kotlinx.coroutines.launch
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthUnit
 
@@ -92,6 +98,10 @@ fun SurveyEditorScreen(
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val exportController = rememberPdfExportController { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val canUndo by viewModel.canUndo.collectAsState()
     val gattState by labViewModel.gattState.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -370,6 +380,38 @@ fun SurveyEditorScreen(
                                 )
                             }
                             HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_export)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_export),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    commitDimension()
+                                    val document = ExportComposer.compose(
+                                        scope = ExportScope.Object(
+                                            ProjectObjectKind.SURVEY,
+                                            survey.id,
+                                        ),
+                                        projects = emptyList(),
+                                        measurementLists = emptyList(),
+                                        plans = emptyList(),
+                                        surveys = listOf(survey),
+                                    )
+                                    if (document != null) {
+                                        exportController.export(document)
+                                    } else {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.export_nothing),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
                             if (survey.hasSketch) {
                                 DropdownMenuItem(
                                     text = {

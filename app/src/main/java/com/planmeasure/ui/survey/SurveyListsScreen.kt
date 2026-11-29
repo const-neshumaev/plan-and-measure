@@ -33,24 +33,31 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
+import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.survey.SurveyDocument
 import com.planmeasure.survey.SurveyViewModel
 import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
 import com.planmeasure.ui.components.formatUpdatedAt
+import com.planmeasure.ui.export.rememberPdfExportController
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Saved photo sketches; the entry point of the Capture section. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +73,11 @@ fun SurveyListsScreen(
     val loading by viewModel.loading.collectAsState()
     val visibleSurveys = surveys.filter { it.id !in projectObjectIds }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val exportController = rememberPdfExportController { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultName = stringResource(R.string.survey_default_name, defaultTimestamp)
@@ -78,6 +90,21 @@ fun SurveyListsScreen(
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    val exportSurvey: (SurveyDocument) -> Unit = { survey ->
+        val document = ExportComposer.compose(
+            scope = ExportScope.Object(ProjectObjectKind.SURVEY, survey.id),
+            projects = emptyList(),
+            measurementLists = emptyList(),
+            plans = emptyList(),
+            surveys = listOf(survey),
+        )
+        if (document == null) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.export_nothing)) }
+        } else {
+            exportController.export(document)
+        }
     }
 
     Scaffold(
@@ -150,6 +177,7 @@ fun SurveyListsScreen(
                         viewModel = viewModel,
                         locale = locale,
                         onOpen = { viewModel.open(survey.id) },
+                        onExport = { exportSurvey(survey) },
                         onRename = { renaming = survey },
                         onConvert = { converting = survey },
                         onDelete = { deleting = survey },
@@ -234,6 +262,7 @@ private fun SurveyRow(
     viewModel: SurveyViewModel,
     locale: Locale,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onConvert: () -> Unit,
     onDelete: () -> Unit,
@@ -308,6 +337,19 @@ private fun SurveyRow(
                         onClick = {
                             menuOpen = false
                             onOpen()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_export)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_export),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onExport()
                         },
                     )
                     DropdownMenuItem(

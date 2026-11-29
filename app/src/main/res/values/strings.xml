@@ -11,6 +11,7 @@
     <string name="action_create">Create</string>
     <string name="action_delete">Delete</string>
     <string name="action_edit">Edit</string>
+    <string name="action_export">Export</string>
     <string name="action_expand">Expand</string>
     <string name="action_more">More</string>
     <string name="action_move">Move</string>
@@ -330,6 +331,46 @@
     <string name="survey_error_delete">Could not delete the sketch</string>
     <string name="survey_error_load">Could not open the sketch</string>
     <string name="survey_error_photo">Could not add the photo</string>
+
+    <!-- Export -->
+    <string name="export_pdf_saved">PDF saved</string>
+    <string name="export_pdf_failed">Could not save the PDF</string>
+    <string name="export_nothing">Nothing to export</string>
+    <plurals name="export_pdf_saved_skipped">
+        <item quantity="one">PDF saved; %1$d object skipped</item>
+        <item quantity="other">PDF saved; %1$d objects skipped</item>
+    </plurals>
+    <plurals name="export_skipped_objects">
+        <item quantity="one">%1$d object was skipped because its file is missing.</item>
+        <item quantity="other">%1$d objects were skipped because their files are missing.</item>
+    </plurals>
+    <string name="export_cover_project">Project export</string>
+    <string name="export_cover_folder">Folder export</string>
+    <string name="export_generated_at">Exported %1$s</string>
+    <string name="export_composition">Contents</string>
+    <string name="export_empty_folder">No objects in this folder</string>
+    <string name="export_empty_project">The project has no objects</string>
+    <string name="export_no_measurements">No measurements</string>
+    <string name="export_no_photo">Photo is missing</string>
+    <string name="export_plan_empty">The drawing is empty</string>
+    <string name="export_plan_scale">Scale: %1$s mm per grid unit</string>
+    <string name="export_plan_unscaled">Scale not set</string>
+
+    <string name="export_calculations">Calculations</string>
+    <string name="export_survey_labels">Dimensions</string>
+    <string name="export_continued_title">%1$s (continued)</string>
+    <string name="export_meta">%1$s · updated %2$s</string>
+    <string name="export_page">Page %1$d</string>
+    <string name="export_number">No.</string>
+    <string name="export_value_unit">Value, %1$s</string>
+    <string name="export_comment">Comment</string>
+    <string name="export_name">Name</string>
+    <string name="export_kind">Type</string>
+    <string name="export_result">Result</string>
+    <string name="export_kind_measurements">Measurement list</string>
+    <string name="export_kind_plan">Plan</string>
+    <string name="export_kind_survey">Photo sketch</string>
+    <string name="export_unavailable">Unavailable</string>
 
     <!-- Settings -->
     <string name="settings_theme">Theme</string>

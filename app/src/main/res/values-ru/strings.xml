@@ -11,6 +11,7 @@
     <string name="action_create">Создать</string>
     <string name="action_delete">Удалить</string>
     <string name="action_edit">Изменить</string>
+    <string name="action_export">Экспорт</string>
     <string name="action_expand">Развернуть</string>
     <string name="action_more">Ещё</string>
     <string name="action_move">Переместить</string>
@@ -348,6 +349,50 @@
     <string name="survey_error_delete">Не удалось удалить съёмку</string>
     <string name="survey_error_load">Не удалось открыть съёмку</string>
     <string name="survey_error_photo">Не удалось добавить фото</string>
+
+    <!-- Export -->
+    <string name="export_pdf_saved">PDF сохранён</string>
+    <string name="export_pdf_failed">Не удалось сохранить PDF</string>
+    <string name="export_nothing">Нечего экспортировать</string>
+    <plurals name="export_pdf_saved_skipped">
+        <item quantity="one">PDF сохранён; %1$d объект пропущен</item>
+        <item quantity="few">PDF сохранён; %1$d объекта пропущено</item>
+        <item quantity="many">PDF сохранён; %1$d объектов пропущено</item>
+        <item quantity="other">PDF сохранён; %1$d объекта пропущено</item>
+    </plurals>
+    <plurals name="export_skipped_objects">
+        <item quantity="one">%1$d объект пропущен, потому что его файл не найден.</item>
+        <item quantity="few">%1$d объекта пропущено, потому что их файлы не найдены.</item>
+        <item quantity="many">%1$d объектов пропущено, потому что их файлы не найдены.</item>
+        <item quantity="other">%1$d объекта пропущено, потому что их файлы не найдены.</item>
+    </plurals>
+    <string name="export_cover_project">Экспорт проекта</string>
+    <string name="export_cover_folder">Экспорт папки</string>
+    <string name="export_generated_at">Экспорт: %1$s</string>
+    <string name="export_composition">Состав</string>
+    <string name="export_empty_folder">В папке нет объектов</string>
+    <string name="export_empty_project">В проекте нет объектов</string>
+    <string name="export_no_measurements">Измерений нет</string>
+    <string name="export_no_photo">Фото отсутствует</string>
+    <string name="export_plan_empty">Чертёж пуст</string>
+    <string name="export_plan_scale">Масштаб: %1$s мм на единицу сетки</string>
+    <string name="export_plan_unscaled">Масштаб не задан</string>
+
+    <string name="export_calculations">Расчёты</string>
+    <string name="export_survey_labels">Размеры</string>
+    <string name="export_continued_title">%1$s (продолжение)</string>
+    <string name="export_meta">%1$s · обновлено %2$s</string>
+    <string name="export_page">Стр. %1$d</string>
+    <string name="export_number">№</string>
+    <string name="export_value_unit">Значение, %1$s</string>
+    <string name="export_comment">Комментарий</string>
+    <string name="export_name">Название</string>
+    <string name="export_kind">Вид</string>
+    <string name="export_result">Результат</string>
+    <string name="export_kind_measurements">Список измерений</string>
+    <string name="export_kind_plan">План</string>
+    <string name="export_kind_survey">Съёмка</string>
+    <string name="export_unavailable">Недоступно</string>
 
     <!-- Settings -->
     <string name="settings_theme">Тема</string>
