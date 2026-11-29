@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,15 +45,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.planmeasure.R
+import com.planmeasure.export.ExportScope
+import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.plans.PlanDocument
 import com.planmeasure.projects.ProjectDocument
 import com.planmeasure.projects.ProjectObjectKey
 import com.planmeasure.projects.ProjectTree
 import com.planmeasure.projects.ProjectsViewModel
+import com.planmeasure.survey.SurveyDocument
 import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
 import com.planmeasure.ui.components.formatUpdatedAt
+import com.planmeasure.ui.export.rememberProjectExporter
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Saved projects; the entry point of the Projects section. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,11 +67,22 @@ import java.util.Locale
 fun ProjectsListScreen(
     viewModel: ProjectsViewModel,
     objectNames: Map<ProjectObjectKey, String>,
+    plans: List<PlanDocument>,
+    surveys: List<SurveyDocument>,
+    measurementsViewModel: MeasurementsViewModel,
     onBack: () -> Unit,
 ) {
     val projects by viewModel.projects.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val exportScope = rememberProjectExporter(
+        projects = projects,
+        plans = plans,
+        surveys = surveys,
+        measurementsViewModel = measurementsViewModel,
+        onMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
+    )
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultName = stringResource(R.string.project_default_name, defaultTimestamp)
@@ -147,6 +165,7 @@ fun ProjectsListScreen(
                         objectCount = ProjectTree.liveObjectCount(project, objectNames),
                         locale = locale,
                         onOpen = { viewModel.open(project.id) },
+                        onExport = { exportScope(ExportScope.Project(project.id)) },
                         onRename = { renaming = project },
                         onDelete = { deleting = project },
                     )
@@ -215,6 +234,7 @@ private fun ProjectRow(
     objectCount: Int,
     locale: Locale,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -294,6 +314,19 @@ private fun ProjectRow(
                         onClick = {
                             menuOpen = false
                             onOpen()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_export)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_export),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onExport()
                         },
                     )
                     DropdownMenuItem(

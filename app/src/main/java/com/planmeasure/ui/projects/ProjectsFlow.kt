@@ -228,6 +228,9 @@ fun ProjectsFlow(
             ProjectsListScreen(
                 viewModel = viewModel,
                 objectNames = objectNames,
+                plans = plans,
+                surveys = surveys,
+                measurementsViewModel = measurementsViewModel,
                 onBack = onExit,
             )
         }

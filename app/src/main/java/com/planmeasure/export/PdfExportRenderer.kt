@@ -20,6 +20,7 @@ import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanScale
 import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.survey.SURVEY_PHOTOS_DIRECTORY
+import com.planmeasure.survey.SurveyDimension
 import com.planmeasure.survey.SurveyDocument
 import com.planmeasure.survey.SurveyGeometry
 import com.planmeasure.survey.SurveyPoint
@@ -35,7 +36,6 @@ import java.math.BigDecimal
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -77,6 +77,23 @@ private data class TableColumn(
     val weight: Float,
     val align: Paint.Align = Paint.Align.LEFT,
 )
+
+/** A dimension label: the text to draw and the wall geometry used to place it. */
+private data class TextLabel(val text: String, val item: LabelItem)
+
+/** Maps plan units to page coordinates for one drawing rectangle. */
+private class PlanTransform(
+    val scale: Float,
+    val left: Float,
+    val top: Float,
+    val minX: Double,
+    val minY: Double,
+) {
+    fun point(x: Double, y: Double): PointF = PointF(
+        left + (x - minX).toFloat() * scale,
+        top + (y - minY).toFloat() * scale,
+    )
+}
 
 private class PdfWriter(
     private val context: Context,
@@ -181,15 +198,7 @@ private class PdfWriter(
 
     private fun renderMeasurementList(item: ExportItem.Measurements) {
         val list = item.document
-        val columns = listOf(
-            TableColumn(context.getString(R.string.export_number), 0.08f, Paint.Align.RIGHT),
-            TableColumn(
-                context.getString(R.string.export_value_unit, unitLabel(list.unit)),
-                0.23f,
-                Paint.Align.RIGHT,
-            ),
-            TableColumn(context.getString(R.string.export_comment), 0.69f),
-        )
+        val columns = valueUnitColumns(list.unit)
         val widths = columnWidths(columns)
         var top = beginObjectPage(item)
         top = drawTableHeader(canvas(), columns, widths, top, boldPaint)
@@ -252,25 +261,31 @@ private class PdfWriter(
             emptyList()
         }
 
-        // The drawing is never squeezed below its minimum: the table gets the rest of the sheet,
-        // and rows that still do not fit continue on the next page.
-        val layout = PlanPageLayoutCalculator.calculate(
+        // The drawing starts at a share of the sheet instead of filling it; it grows only while
+        // dimension labels cannot be placed, and never past the room the table needs (ADR 0029).
+        val layout = SheetPageLayoutCalculator.calculate(
             availableHeight = availableHeight,
+            contentWidth = contentWidth,
+            imageAspect = layoutAspect(planAspect(plan)),
+            baseShare = PLAN_IMAGE_SHARE,
+            minImageHeight = MIN_IMAGE_HEIGHT,
             headingHeight = headingHeight,
             headerHeight = headerHeight,
             rowHeights = rowHeights,
-            minDrawingHeight = max(
-                MIN_PLAN_DRAWING_HEIGHT,
-                availableHeight * MIN_PLAN_DRAWING_SHARE,
-            ),
             gap = PLAN_SECTION_GAP,
+            labelsFit = { imageHeight ->
+                planLabelsFit(
+                    plan,
+                    RectF(contentLeft, contentTop, contentRight, contentTop + imageHeight),
+                )
+            },
         )
         val visibleCalculations = layout.visibleRows
         val drawingRect = RectF(
             contentLeft,
             contentTop,
             contentRight,
-            contentTop + layout.drawingHeight,
+            contentTop + layout.imageHeight,
         )
 
         val canvas = canvas()
@@ -357,41 +372,94 @@ private class PdfWriter(
     private fun renderSurvey(item: ExportItem.Survey) {
         val survey = item.document
         val top = beginObjectPage(item)
-        drawSurveyPhoto(
-            canvas(),
-            survey,
-            RectF(contentLeft, top + 8f, contentRight, contentBottom),
-        )
-        finishPage()
-        if (survey.segments.any { it.dimension != null }) {
-            renderSurveyLabels(item)
-        }
-    }
-
-    private fun renderSurveyLabels(item: ExportItem.Survey) {
-        val survey = item.document
-        val columns = listOf(
-            TableColumn(context.getString(R.string.export_number), 0.08f, Paint.Align.RIGHT),
-            TableColumn(
-                context.getString(R.string.export_value_unit, unitLabel(survey.unit)),
-                0.23f,
-                Paint.Align.RIGHT,
-            ),
-            TableColumn(context.getString(R.string.export_comment), 0.69f),
-        )
-        val widths = columnWidths(columns)
+        val contentTop = top + 8f
+        val availableHeight = (contentBottom - contentTop).coerceAtLeast(0f)
         val dimensions = survey.segments.mapNotNull { segment ->
             segment.dimension?.let { segment to it }
         }
+        val columns = valueUnitColumns(survey.unit)
+        val widths = columnWidths(columns)
+        val hasLabels = dimensions.isNotEmpty()
+        val headingHeight = if (hasLabels) lineHeight(boldPaint) + 6f else 0f
+        val headerHeight = if (hasLabels) tableHeaderHeight(columns, widths, boldPaint) else 0f
+        val rowHeights = if (hasLabels) {
+            dimensions.mapIndexed { index, (_, dimension) ->
+                tableRowHeight(surveyCells(survey, index, dimension), widths, bodyPaint)
+            }
+        } else {
+            emptyList()
+        }
+
+        // The photo starts at a share of the sheet so it does not waste ink; it grows only while
+        // the dimension labels cannot be placed, and the label table follows on the same page.
+        val layout = SheetPageLayoutCalculator.calculate(
+            availableHeight = availableHeight,
+            contentWidth = contentWidth,
+            imageAspect = layoutAspect(surveyAspect(survey)),
+            baseShare = SURVEY_IMAGE_SHARE,
+            minImageHeight = MIN_IMAGE_HEIGHT,
+            headingHeight = headingHeight,
+            headerHeight = headerHeight,
+            rowHeights = rowHeights,
+            gap = PLAN_SECTION_GAP,
+            labelsFit = { imageHeight ->
+                surveyLabelsFit(
+                    survey,
+                    RectF(contentLeft, contentTop, contentRight, contentTop + imageHeight),
+                )
+            },
+        )
+        val imageBox = RectF(
+            contentLeft,
+            contentTop,
+            contentRight,
+            contentTop + layout.imageHeight,
+        )
+        val imageRect = innerImageRect(imageBox, surveyAspect(survey))
+        val canvas = canvas()
+        drawSurveyPhoto(canvas, survey, imageRect)
+
+        if (layout.visibleRows > 0) {
+            var y = imageRect.bottom + PLAN_SECTION_GAP
+            y = drawTextBlock(
+                canvas,
+                context.getString(R.string.export_survey_labels),
+                boldPaint,
+                contentLeft,
+                y,
+                contentWidth,
+            ) + 4f
+            y = drawTableHeader(canvas, columns, widths, y, boldPaint)
+            repeat(layout.visibleRows) { index ->
+                y = drawTableRow(
+                    canvas,
+                    columns,
+                    widths,
+                    surveyCells(survey, index, dimensions[index].second),
+                    y,
+                    bodyPaint,
+                )
+            }
+        }
+        finishPage()
+        if (layout.visibleRows < dimensions.size) {
+            renderSurveyLabelsContinuation(item, layout.visibleRows)
+        }
+    }
+
+    private fun renderSurveyLabelsContinuation(item: ExportItem.Survey, startIndex: Int) {
+        val survey = item.document
+        val dimensions = survey.segments.mapNotNull { segment ->
+            segment.dimension?.let { segment to it }
+        }
+        if (startIndex >= dimensions.size) return
+        val columns = valueUnitColumns(survey.unit)
+        val widths = columnWidths(columns)
         val subtitle = context.getString(R.string.export_survey_labels)
-        var top = beginObjectPage(item, subtitle = subtitle)
+        var top = beginObjectPage(item, continuation = true, subtitle = subtitle)
         top = drawTableHeader(canvas(), columns, widths, top, boldPaint)
-        dimensions.forEachIndexed { index, (_, dimension) ->
-            val cells = listOf(
-                (index + 1).toString(),
-                Length.format(dimension.valueMm, survey.unit),
-                dimension.comment,
-            )
+        for (index in startIndex until dimensions.size) {
+            val cells = surveyCells(survey, index, dimensions[index].second)
             val height = tableRowHeight(cells, widths, bodyPaint)
             if (top + height > contentBottom) {
                 top = beginObjectPage(item, continuation = true, subtitle = subtitle)
@@ -401,6 +469,26 @@ private class PdfWriter(
         }
         finishPage()
     }
+
+    private fun valueUnitColumns(unit: LengthUnit): List<TableColumn> = listOf(
+        TableColumn(context.getString(R.string.export_number), 0.08f, Paint.Align.RIGHT),
+        TableColumn(
+            context.getString(R.string.export_value_unit, unitLabel(unit)),
+            0.23f,
+            Paint.Align.RIGHT,
+        ),
+        TableColumn(context.getString(R.string.export_comment), 0.69f),
+    )
+
+    private fun surveyCells(
+        survey: SurveyDocument,
+        index: Int,
+        dimension: SurveyDimension,
+    ): List<String> = listOf(
+        (index + 1).toString(),
+        Length.format(dimension.valueMm, survey.unit),
+        dimension.comment,
+    )
 
     private fun beginObjectPage(
         item: ExportItem,
@@ -592,7 +680,23 @@ private class PdfWriter(
     }
 
     private fun drawPlanDrawing(canvas: Canvas, plan: PlanDocument, rect: RectF): Boolean {
-        if (plan.nodes.isEmpty() || rect.width() <= 0f || rect.height() <= 0f) return false
+        val transform = planTransform(plan, rect) ?: return false
+        val toPage: (PlanPoint) -> PointF = { point -> transform.point(point.x, point.y) }
+
+        drawPlanAreaFills(canvas, plan, toPage)
+        drawPlanLengthHighlights(canvas, plan, toPage)
+        drawPlanWalls(canvas, plan, toPage)
+        drawPlanDimensions(canvas, plan, transform, rect)
+        drawCalculationMarkers(canvas, plan, toPage)
+        return true
+    }
+
+    /**
+     * Maps plan units to the page, inset a little inside [rect]: walls on the border must not touch
+     * the label area or the table below.
+     */
+    private fun planTransform(plan: PlanDocument, rect: RectF): PlanTransform? {
+        if (plan.nodes.isEmpty() || rect.width() <= 0f || rect.height() <= 0f) return null
         val minX = plan.nodes.minOf { it.x }
         val maxX = plan.nodes.maxOf { it.x }
         val minY = plan.nodes.minOf { it.y }
@@ -602,20 +706,53 @@ private class PdfWriter(
         val scale = min(rect.width() / width.toFloat(), rect.height() / height.toFloat()) * 0.92f
         val left = rect.left + (rect.width() - width.toFloat() * scale) / 2f
         val top = rect.top + (rect.height() - height.toFloat() * scale) / 2f
-        val toPage: (PlanPoint) -> PointF = { point ->
-            PointF(
-                left + (point.x - minX).toFloat() * scale,
-                top + (point.y - minY).toFloat() * scale,
+        return PlanTransform(scale, left, top, minX, minY)
+    }
+
+    private fun planLabelsFit(plan: PlanDocument, rect: RectF): Boolean {
+        val transform = planTransform(plan, rect) ?: return true
+        val labels = planLabels(plan, transform)
+        if (labels.isEmpty()) return true
+        return LabelLayout.fitsAll(labels.map { it.item }, rect.toLabelBox())
+    }
+
+    private fun drawPlanDimensions(
+        canvas: Canvas,
+        plan: PlanDocument,
+        transform: PlanTransform,
+        bounds: RectF,
+    ) {
+        val labels = planLabels(plan, transform)
+        if (labels.isEmpty()) return
+        val placements = LabelLayout.placeAll(labels.map { it.item }, bounds.toLabelBox())
+        labels.forEachIndexed { index, label ->
+            val placement = placements[index] ?: return@forEachIndexed
+            drawLabel(canvas, label.text, placement.box)
+        }
+    }
+
+    private fun planLabels(plan: PlanDocument, transform: PlanTransform): List<TextLabel> {
+        val nodes = plan.nodes.associateBy { it.id }
+        val mismatched = PlanScale.mismatchedEdgeIds(plan)
+        return plan.edges.distinctBy { it.id }.mapNotNull { edge ->
+            val dimension = edge.dimension ?: return@mapNotNull null
+            val start = nodes[edge.startNodeId] ?: return@mapNotNull null
+            val end = nodes[edge.endNodeId] ?: return@mapNotNull null
+            val text = buildString {
+                if (edge.id in mismatched) append("≈ ")
+                append(Length.format(dimension.valueMm, plan.unit))
+                append(' ')
+                append(unitLabel(plan.unit))
+            }
+            TextLabel(
+                text,
+                labelItem(
+                    transform.point(start.x, start.y),
+                    transform.point(end.x, end.y),
+                    text,
+                ),
             )
         }
-
-        drawPlanAreaFills(canvas, plan, toPage)
-        drawPlanLengthHighlights(canvas, plan, toPage)
-        drawPlanWalls(canvas, plan, toPage)
-        val placedLabels = mutableListOf<RectF>()
-        drawPlanDimensions(canvas, plan, toPage, placedLabels)
-        drawCalculationMarkers(canvas, plan, toPage)
-        return true
     }
 
     private fun drawPlanAreaFills(
@@ -678,35 +815,6 @@ private class PdfWriter(
         }
     }
 
-    private fun drawPlanDimensions(
-        canvas: Canvas,
-        plan: PlanDocument,
-        toPage: (PlanPoint) -> PointF,
-        placed: MutableList<RectF>,
-    ) {
-        val nodes = plan.nodes.associateBy { it.id }
-        val mismatched = PlanScale.mismatchedEdgeIds(plan)
-        plan.edges.distinctBy { it.id }.forEach { edge ->
-            val dimension = edge.dimension ?: return@forEach
-            val start = nodes[edge.startNodeId] ?: return@forEach
-            val end = nodes[edge.endNodeId] ?: return@forEach
-            val text = buildString {
-                if (edge.id in mismatched) append("≈ ")
-                append(Length.format(dimension.valueMm, plan.unit))
-                append(' ')
-                append(unitLabel(plan.unit))
-            }
-            placeLabel(
-                canvas,
-                text,
-                toPage(PlanPoint(start.x, start.y)),
-                toPage(PlanPoint(end.x, end.y)),
-                dimensionPaint,
-                placed,
-            )
-        }
-    }
-
     private fun drawCalculationMarkers(
         canvas: Canvas,
         plan: PlanDocument,
@@ -748,6 +856,9 @@ private class PdfWriter(
     }
 
     private fun drawSurveyPhoto(canvas: Canvas, survey: SurveyDocument, rect: RectF) {
+        if (rect.width() <= 0f || rect.height() <= 0f) return
+        // The bitmap and the sketch share one aspect-correct rect. Drawing the photo into the page
+        // box directly would stretch it, and the labels would no longer follow the photo features.
         val bitmap = loadPhoto(survey.id)
         if (bitmap != null) {
             canvas.drawBitmap(bitmap, null, rect, photoPaint)
@@ -765,79 +876,110 @@ private class PdfWriter(
         }
 
         val sheet = SurveyGeometry.sheetFor(survey.photo)
-        val scale = min(rect.width() / sheet.width.toFloat(), rect.height() / sheet.height.toFloat())
-        val left = rect.left + (rect.width() - sheet.width.toFloat() * scale) / 2f
-        val top = rect.top + (rect.height() - sheet.height.toFloat() * scale) / 2f
-        val toPage: (SurveyPoint) -> PointF = { point ->
-            PointF(left + point.x.toFloat() * scale, top + point.y.toFloat() * scale)
-        }
-        val placed = mutableListOf<RectF>()
+        val scale = rect.width() / sheet.width.toFloat()
         survey.segments.forEach { segment ->
-            val start = toPage(segment.start)
-            val end = toPage(segment.end)
+            val start = surveyPoint(segment.start, rect, scale)
+            val end = surveyPoint(segment.end, rect, scale)
             canvas.drawLine(start.x, start.y, end.x, end.y, sketchHaloPaint)
             canvas.drawLine(start.x, start.y, end.x, end.y, sketchPaint)
-            segment.dimension?.let { dimension ->
-                placeLabel(
-                    canvas,
-                    "${Length.format(dimension.valueMm, survey.unit)} ${unitLabel(survey.unit)}",
-                    start,
-                    end,
-                    dimensionPaint,
-                    placed,
-                )
-            }
+        }
+
+        val labels = surveyLabels(survey, rect)
+        if (labels.isEmpty()) return
+        val placements = LabelLayout.placeAll(labels.map { it.item }, rect.toLabelBox())
+        labels.forEachIndexed { index, label ->
+            val placement = placements[index] ?: return@forEachIndexed
+            drawLabel(canvas, label.text, placement.box)
         }
     }
 
-    private fun placeLabel(
-        canvas: Canvas,
-        text: String,
-        start: PointF,
-        end: PointF,
-        paint: Paint,
-        placed: MutableList<RectF>,
-    ) {
-        val dx = end.x - start.x
-        val dy = end.y - start.y
-        val length = hypot(dx, dy)
-        if (length < 0.01f) return
-        var nx = -dy / length
-        var ny = dx / length
-        if (ny > 0f) {
-            nx = -nx
-            ny = -ny
+    private fun surveyLabelsFit(survey: SurveyDocument, box: RectF): Boolean {
+        if (box.width() <= 0f || box.height() <= 0f) return true
+        val rect = innerImageRect(box, surveyAspect(survey))
+        val labels = surveyLabels(survey, rect)
+        if (labels.isEmpty()) return true
+        return LabelLayout.fitsAll(labels.map { it.item }, rect.toLabelBox())
+    }
+
+    private fun surveyLabels(survey: SurveyDocument, rect: RectF): List<TextLabel> {
+        val sheet = SurveyGeometry.sheetFor(survey.photo)
+        if (sheet.width <= 0.0 || rect.width() <= 0f || rect.height() <= 0f) return emptyList()
+        val scale = rect.width() / sheet.width.toFloat()
+        return survey.segments.mapNotNull { segment ->
+            val dimension = segment.dimension ?: return@mapNotNull null
+            val text = "${Length.format(dimension.valueMm, survey.unit)} ${unitLabel(survey.unit)}"
+            TextLabel(
+                text,
+                labelItem(
+                    surveyPoint(segment.start, rect, scale),
+                    surveyPoint(segment.end, rect, scale),
+                    text,
+                ),
+            )
         }
-        val textWidth = paint.measureText(text)
-        val metrics = paint.fontMetrics
-        val height = metrics.descent - metrics.ascent
-        val width = textWidth + 4f
-        val midX = (start.x + end.x) / 2f
-        val midY = (start.y + end.y) / 2f
-        var chosen: RectF? = null
-        listOf(10f, 18f, 26f, 34f).forEach { offset ->
-            val cx = midX + nx * offset
-            val cy = midY + ny * offset
-            val rect = RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f)
-            if (chosen == null && placed.none { RectF.intersects(it, rect) }) {
-                chosen = rect
-            }
-        }
-        val rect = chosen ?: RectF(
-            midX + nx * 10f - width / 2f,
-            midY + ny * 10f - height / 2f,
-            midX + nx * 10f + width / 2f,
-            midY + ny * 10f + height / 2f,
-        )
-        placed += rect
-        canvas.drawRect(rect, labelBackgroundPaint)
-        canvas.drawText(
-            text,
-            rect.left + 2f,
-            rect.centerY() - (metrics.ascent + metrics.descent) / 2f,
-            paint,
+    }
+
+    private fun surveyPoint(point: SurveyPoint, rect: RectF, scale: Float): PointF = PointF(
+        rect.left + point.x.toFloat() * scale,
+        rect.top + point.y.toFloat() * scale,
+    )
+
+    private fun labelItem(start: PointF, end: PointF, text: String): LabelItem {
+        val metrics = dimensionPaint.fontMetrics
+        return LabelItem(
+            startX = start.x,
+            startY = start.y,
+            endX = end.x,
+            endY = end.y,
+            textWidth = dimensionPaint.measureText(text),
+            textHeight = metrics.descent - metrics.ascent,
         )
     }
+
+    private fun drawLabel(canvas: Canvas, text: String, box: LabelBox) {
+        canvas.drawRect(box.left, box.top, box.right, box.bottom, labelBackgroundPaint)
+        val metrics = dimensionPaint.fontMetrics
+        canvas.drawText(
+            text,
+            box.left + 2f,
+            box.centerY - (metrics.ascent + metrics.descent) / 2f,
+            dimensionPaint,
+        )
+    }
+
+    private fun planAspect(plan: PlanDocument): Float {
+        if (plan.nodes.size < 2) return 1f
+        val width = plan.nodes.maxOf { it.x } - plan.nodes.minOf { it.x }
+        val height = plan.nodes.maxOf { it.y } - plan.nodes.minOf { it.y }
+        return when {
+            width <= 1e-9 && height <= 1e-9 -> 1f
+            height <= 1e-9 -> MAX_IMAGE_ASPECT
+            width <= 1e-9 -> 1f / MAX_IMAGE_ASPECT
+            else -> (width / height).toFloat()
+        }
+    }
+
+    private fun surveyAspect(survey: SurveyDocument): Float {
+        val sheet = SurveyGeometry.sheetFor(survey.photo)
+        return (sheet.width / sheet.height).toFloat()
+    }
+
+    /** Keeps a degenerate aspect from collapsing the image to a line or giving it no height. */
+    private fun layoutAspect(aspect: Float): Float {
+        if (!aspect.isFinite() || aspect <= 0f) return 1f
+        return aspect.coerceIn(1f / MAX_IMAGE_ASPECT, MAX_IMAGE_ASPECT)
+    }
+
+    /** Largest rectangle with [aspect] that fits inside [box], aligned to its top and centered. */
+    private fun innerImageRect(box: RectF, aspect: Float): RectF {
+        val safeAspect = if (aspect.isFinite() && aspect > 0f) aspect else 1f
+        val height = min(box.height(), box.width() / safeAspect)
+        val width = height * safeAspect
+        val left = box.left + (box.width() - width) / 2f
+        return RectF(left, box.top, left + width, box.top + height)
+    }
+
+    private fun RectF.toLabelBox(): LabelBox = LabelBox(left, top, right, bottom)
 
     private fun drawTableHeader(
         canvas: Canvas,
@@ -1237,8 +1379,16 @@ private class PdfWriter(
         val LENGTH_HIGHLIGHT = Color.rgb(210, 210, 210)
         val PLACEHOLDER = Color.rgb(244, 244, 244)
         const val MAX_PHOTO_SIDE = 1600
-        const val MIN_PLAN_DRAWING_HEIGHT = 180f
-        const val MIN_PLAN_DRAWING_SHARE = 0.38f
+        const val MIN_IMAGE_HEIGHT = 150f
+
+        /** Share of the free sheet a plan starts at: line art needs a little more room. */
+        const val PLAN_IMAGE_SHARE = 0.5f
+
+        /** Share of the free sheet a survey photo starts at: ink is the limiting factor. */
+        const val SURVEY_IMAGE_SHARE = 0.33f
+
+        /** Aspect beyond this is clamped for layout; the image still keeps its real proportions. */
+        const val MAX_IMAGE_ASPECT = 8f
         const val PLAN_SECTION_GAP = 14f
 
         fun textPaint(

@@ -66,7 +66,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -80,7 +79,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.planmeasure.R
-import com.planmeasure.export.ExportComposer
 import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.MeasurementListSummary
 import com.planmeasure.measurements.MeasurementsViewModel
@@ -101,7 +99,7 @@ import com.planmeasure.survey.SurveyViewModel
 import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
-import com.planmeasure.ui.export.rememberPdfExportController
+import com.planmeasure.ui.export.rememberProjectExporter
 import com.planmeasure.ui.plans.PlanThumbnail
 import com.planmeasure.ui.survey.SurveyThumbnail
 import kotlin.math.roundToInt
@@ -128,7 +126,6 @@ fun ProjectTreeScreen(
     onOpenObject: (ProjectObjectRef) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultFolderName = stringResource(R.string.project_folder_default_name, defaultTimestamp)
@@ -212,29 +209,13 @@ fun ProjectTreeScreen(
 
     val listState = rememberLazyListState()
     val dragScope = rememberCoroutineScope()
-    val exportController = rememberPdfExportController { message ->
-        dragScope.launch { snackbarHostState.showSnackbar(message) }
-    }
-    // Measurement list summaries do not contain measurements, so only the lists that belong to
-    // the requested scope are loaded before the document is composed.
-    val exportScope: (ExportScope) -> Unit = { scope ->
-        dragScope.launch {
-            val ids = ExportComposer.measurementListIds(scope, project)
-            val lists = measurementsViewModel.loadDocuments(ids)
-            val document = ExportComposer.compose(
-                scope = scope,
-                projects = projects,
-                measurementLists = lists,
-                plans = plans,
-                surveys = surveys,
-            )
-            if (document == null) {
-                snackbarHostState.showSnackbar(context.getString(R.string.export_nothing))
-            } else {
-                exportController.export(document)
-            }
-        }
-    }
+    val exportScope = rememberProjectExporter(
+        projects = projects,
+        plans = plans,
+        surveys = surveys,
+        measurementsViewModel = measurementsViewModel,
+        onMessage = { message -> dragScope.launch { snackbarHostState.showSnackbar(message) } },
+    )
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val invalidDropMessage = stringResource(R.string.project_drag_invalid)
