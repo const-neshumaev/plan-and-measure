@@ -16,9 +16,10 @@ sealed interface ExportScope {
     data class Object(val kind: ProjectObjectKind, val refId: String) : ExportScope
 
     /**
-     * A saved 3D plan that is not a project object yet.
+     * A saved 3D plan exported on its own, without a project or folder context.
      *
-     * It has no project, folder or cover context; the document itself is the whole scope (ADR 0038).
+     * A 3D plan can also be a project object; this scope is for the section list and editor. The
+     * document itself is the whole scope (ADR 0038).
      */
     data class Plan3d(val refId: String) : ExportScope
 }

@@ -19,9 +19,8 @@ import com.planmeasure.survey.SurveyDocument
  * come first, grouped as measurement lists, plans, 3D plans and surveys, and then its subfolders;
  * this makes a folder a section of the printed document (ADR 0028).
  *
- * 3D plans are not project objects yet, so a project tree never references them. A standalone 3D
- * plan is exported through [ExportScope.Plan3d] and the ordering below is ready for the day they
- * join projects (ADR 0038).
+ * A 3D plan is a project object like any other, so a project tree can reference it. A standalone
+ * 3D plan is still exported through [ExportScope.Plan3d] (ADR 0038, 0039).
  *
  * References to documents that are no longer readable are skipped and counted in
  * [ExportDocument.skippedObjects]. The export still succeeds: a broken reference must not block
