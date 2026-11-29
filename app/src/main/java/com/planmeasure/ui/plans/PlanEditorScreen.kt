@@ -30,12 +30,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -49,6 +51,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
 import com.planmeasure.plans.PlanAxis
 import com.planmeasure.plans.PlanCalculationKind
 import com.planmeasure.plans.PlanDimension
@@ -60,13 +64,16 @@ import com.planmeasure.plans.PlanScale
 import com.planmeasure.plans.PlansViewModel
 import com.planmeasure.plans.RectifyProblem
 import com.planmeasure.plans.RectifyResult
+import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.ui.components.ConnectBanner
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.UnitBar
 import com.planmeasure.ui.components.labelRes
+import com.planmeasure.ui.export.rememberPdfExportController
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthUnit
 import java.math.BigDecimal
+import kotlinx.coroutines.launch
 
 /** Editor of one plan: the drawing surface, tool switch, undo and the plan menu. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +89,11 @@ fun PlanEditorScreen(
     onBack: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val exportController = rememberPdfExportController { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val canUndo by viewModel.canUndo.collectAsState()
     val gattState by labViewModel.gattState.collectAsState()
     val focusManager = LocalFocusManager.current
@@ -505,6 +517,38 @@ fun PlanEditorScreen(
                                     )
                                 }
                                 HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_export)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_export),
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        commitDimension()
+                                        val document = ExportComposer.compose(
+                                            scope = ExportScope.Object(
+                                                ProjectObjectKind.PLAN,
+                                                plan.id,
+                                            ),
+                                            projects = emptyList(),
+                                            measurementLists = emptyList(),
+                                            plans = listOf(plan),
+                                            surveys = emptyList(),
+                                        )
+                                        if (document != null) {
+                                            exportController.export(document)
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.export_nothing),
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_rename)) },
                                     leadingIcon = {

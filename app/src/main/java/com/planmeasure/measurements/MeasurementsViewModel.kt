@@ -95,6 +95,18 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Full documents for export, skipping lists that disappeared or cannot be read.
+     *
+     * The saved-lists screen only holds summaries, so an export of a project or folder has to load
+     * the documents it actually prints. A broken list is counted by the export composer rather than
+     * blocking the rest of the project.
+     */
+    suspend fun loadDocuments(ids: Collection<String>): List<MeasurementList> =
+        ids.distinct().mapNotNull { id ->
+            runCatching { repository.load(id) }.getOrNull()
+        }
+
+    /**
      * Creates a list.
      *
      * [open] is false when the list is created from a project: the caller attaches and opens it

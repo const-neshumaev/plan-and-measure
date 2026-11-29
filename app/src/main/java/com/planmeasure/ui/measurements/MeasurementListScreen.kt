@@ -54,10 +54,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.Measurement
 import com.planmeasure.measurements.MeasurementList
 import com.planmeasure.measurements.MeasurementSource
 import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.projects.ProjectObjectKind
+import com.planmeasure.ui.export.rememberPdfExportController
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthUnit
 import com.planmeasure.ui.components.ConnectBanner
@@ -85,6 +89,9 @@ fun MeasurementListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val exportController = rememberPdfExportController { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val locale = LocalConfiguration.current.locales[0]
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -158,6 +165,37 @@ fun MeasurementListScreen(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_export)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_export),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    val document = ExportComposer.compose(
+                                        scope = ExportScope.Object(
+                                            ProjectObjectKind.MEASUREMENT_LIST,
+                                            list.id,
+                                        ),
+                                        projects = emptyList(),
+                                        measurementLists = listOf(list),
+                                        plans = emptyList(),
+                                        surveys = emptyList(),
+                                    )
+                                    if (document != null) {
+                                        exportController.export(document)
+                                    } else {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.export_nothing),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_rename)) },
                                 leadingIcon = {

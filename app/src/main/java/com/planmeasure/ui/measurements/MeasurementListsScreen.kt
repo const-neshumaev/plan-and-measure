@@ -33,24 +33,31 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.planmeasure.R
+import com.planmeasure.export.ExportComposer
+import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.MeasurementListSummary
 import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.projects.ProjectObjectKind
 import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
 import com.planmeasure.ui.components.formatUpdatedAt
+import com.planmeasure.ui.export.rememberPdfExportController
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Saved measurement lists; the entry point of the Measurements section. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +72,11 @@ fun MeasurementListsScreen(
     val loading by viewModel.loading.collectAsState()
     val visibleLists = lists.filter { it.id !in projectObjectIds }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val exportController = rememberPdfExportController { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     val locale = LocalConfiguration.current.locales[0]
     val defaultTimestamp = remember(locale) { defaultNameTimestamp(locale) }
     val defaultName = stringResource(R.string.measurement_list_default_name, defaultTimestamp)
@@ -75,6 +87,24 @@ fun MeasurementListsScreen(
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    val exportList: (MeasurementListSummary) -> Unit = { summary ->
+        scope.launch {
+            val documents = viewModel.loadDocuments(listOf(summary.id))
+            val document = ExportComposer.compose(
+                scope = ExportScope.Object(ProjectObjectKind.MEASUREMENT_LIST, summary.id),
+                projects = emptyList(),
+                measurementLists = documents,
+                plans = emptyList(),
+                surveys = emptyList(),
+            )
+            if (document == null) {
+                snackbarHostState.showSnackbar(context.getString(R.string.export_nothing))
+            } else {
+                exportController.export(document)
+            }
+        }
     }
 
     Scaffold(
@@ -146,6 +176,7 @@ fun MeasurementListsScreen(
                         summary = summary,
                         locale = locale,
                         onOpen = { viewModel.open(summary.id) },
+                        onExport = { exportList(summary) },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
                     )
@@ -215,6 +246,7 @@ private fun MeasurementListRow(
     summary: MeasurementListSummary,
     locale: Locale,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -281,6 +313,19 @@ private fun MeasurementListRow(
                         onClick = {
                             menuOpen = false
                             onOpen()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_export)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_export),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onExport()
                         },
                     )
                     DropdownMenuItem(
