@@ -44,7 +44,6 @@ fun HomeScreen(
     viewModel: LabViewModel,
     onOpenSection: (HomeSection) -> Unit,
     onOpenConnect: () -> Unit,
-    onOpenLab: () -> Unit,
 ) {
     val gattState by viewModel.gattState.collectAsState()
     val reconnecting by viewModel.reconnecting.collectAsState()
@@ -76,16 +75,6 @@ fun HomeScreen(
                     container = MaterialTheme.colorScheme.surfaceVariant,
                     content = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = { onOpenSection(HomeSection.Settings) },
-                )
-            }
-            item {
-                HomeShortcutRow(
-                    icon = R.drawable.ic_lab_flask,
-                    title = R.string.home_open_lab,
-                    subtitle = R.string.home_open_lab_details,
-                    container = MaterialTheme.colorScheme.tertiaryContainer,
-                    content = MaterialTheme.colorScheme.onTertiaryContainer,
-                    onClick = onOpenLab,
                 )
             }
             item {
@@ -257,12 +246,12 @@ private fun SectionGrid(onOpenSection: (HomeSection) -> Unit) {
             colors.onSecondaryContainer,
         ),
         SectionTileData(
-            HomeSection.Projects,
-            R.drawable.ic_section_projects,
-            R.string.section_projects,
-            R.string.section_projects_details,
-            colors.tertiaryContainer,
-            colors.onTertiaryContainer,
+            HomeSection.Plan3d,
+            R.drawable.ic_section_plan3d,
+            R.string.section_plan3d,
+            R.string.section_plan3d_details,
+            colors.secondaryContainer,
+            colors.onSecondaryContainer,
         ),
         SectionTileData(
             HomeSection.Capture,
@@ -292,6 +281,18 @@ private fun SectionGrid(onOpenSection: (HomeSection) -> Unit) {
                 }
             }
         }
+        SectionTile(
+            tile = SectionTileData(
+                HomeSection.Projects,
+                R.drawable.ic_section_projects,
+                R.string.section_projects,
+                R.string.section_projects_details,
+                colors.tertiaryContainer,
+                colors.onTertiaryContainer,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { onOpenSection(HomeSection.Projects) },
+        )
     }
 }
 

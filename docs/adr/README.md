@@ -56,3 +56,7 @@ ADR не нужен для багфиксов, переименований, л�
 | [0027](0027-fit-plan-to-dimensions.md) | Подгонять чертёж плана под размеры по команде | Accepted | 2026-11-29 |
 | [0028](0028-export-documents-as-derived-artifacts.md) | Экспортировать документы как производные PDF-артефакты | Accepted — раскладка листов уточнена 0029 | 2026-11-29 |
 | [0029](0029-lay-out-export-sheets-by-content.md) | Раскладывать листы экспорта по содержимому | Accepted | 2026-11-29 |
+| [0030](0030-plan3d-as-extruded-base-plan.md) | Делать 3D-план отдельным объектом с вложенным основанием | Accepted | 2026-11-29 |
+| [0031](0031-plan3d-wall-faces-and-openings.md) | Редактировать грань 3D-плана как ограниченный прямоугольник | Accepted | 2026-11-29 |
+| [0032](0032-plan3d-surface-areas.md) | Считать площади поверхностей 3D-плана по геометрии | Accepted | 2026-11-29 |
+| [0033](0033-render-plan3d-on-compose-canvas.md) | Рисовать 3D-план на Compose Canvas без 3D-движка | Accepted | 2026-11-29 |
