@@ -1,6 +1,7 @@
 package com.planmeasure.plan3d
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,38 +9,63 @@ import org.junit.Test
 class Plan3dDimensionLayoutTest {
 
     @Test
-    fun labelsSitOutsideTheOpening() {
+    fun sidesSitNextToTheirOwnEdgesWithoutLeaders() {
         val figures = figures()
 
-        val width = figures.getValue(Plan3dOpeningDimension.WIDTH)
-        assertTrue(width.isHorizontal)
-        assertEquals(px(300.0) - GAP, width.startYPx, TOLERANCE)
-        assertEquals(px(2400.0), width.endXPx, TOLERANCE)
-        assertEquals(LABEL_GAP, width.startYPx - width.label.topPx - LABEL_HEIGHT, TOLERANCE)
-        assertEquals(px(1700.0), width.label.centerXPx, TOLERANCE)
+        val top = figures.getValue(Plan3dOpeningDimension.TOP)
+        assertTrue(top.isHorizontal)
+        assertFalse(top.leader)
+        assertEquals(px(1000.0), top.startXPx, TOLERANCE)
+        assertEquals(px(2400.0), top.endXPx, TOLERANCE)
+        assertEquals(px(300.0), top.startYPx, TOLERANCE)
+        assertEquals(px(1700.0), top.label.centerXPx, TOLERANCE)
+        assertEquals(px(300.0) - LABEL_GAP - LABEL_HEIGHT, top.label.topPx, TOLERANCE)
 
-        val height = figures.getValue(Plan3dOpeningDimension.HEIGHT)
-        assertTrue(!height.isHorizontal)
-        assertEquals(px(2400.0) + GAP, height.startXPx, TOLERANCE)
-        assertEquals(px(2400.0) + GAP + LABEL_GAP, height.label.leftPx, TOLERANCE)
+        val bottom = figures.getValue(Plan3dOpeningDimension.BOTTOM)
+        assertTrue(bottom.isHorizontal)
+        assertFalse(bottom.leader)
+        assertEquals(px(1800.0), bottom.startYPx, TOLERANCE)
+        assertEquals(px(1800.0) + LABEL_GAP, bottom.label.topPx, TOLERANCE)
+
+        val left = figures.getValue(Plan3dOpeningDimension.LEFT)
+        assertFalse(left.isHorizontal)
+        assertFalse(left.leader)
+        assertEquals(px(1000.0), left.startXPx, TOLERANCE)
+        assertEquals(px(1000.0) - LABEL_GAP - LABEL_WIDTH, left.label.leftPx, TOLERANCE)
+
+        val right = figures.getValue(Plan3dOpeningDimension.RIGHT)
+        assertFalse(right.isHorizontal)
+        assertEquals(px(2400.0), right.startXPx, TOLERANCE)
+        assertEquals(px(2400.0) + LABEL_GAP, right.label.leftPx, TOLERANCE)
+    }
+
+    @Test
+    fun bindingsKeepTheirDashedLeaders() {
+        val figures = figures(includeBindings = true)
 
         val offset = figures.getValue(Plan3dOpeningDimension.OFFSET)
-        assertTrue(offset.isHorizontal)
+        assertTrue(offset.leader)
         assertEquals(px(0.0), offset.startXPx, TOLERANCE)
         assertEquals(px(1000.0), offset.endXPx, TOLERANCE)
         assertEquals(px(500.0), offset.label.centerXPx, TOLERANCE)
 
-        val bottom = figures.getValue(Plan3dOpeningDimension.BOTTOM)
-        assertTrue(!bottom.isHorizontal)
-        assertEquals(px(820.0), bottom.startXPx, TOLERANCE)
-        assertEquals(px(820.0) - LABEL_GAP - LABEL_WIDTH, bottom.label.leftPx, TOLERANCE)
-        assertEquals(px(1800.0), bottom.startYPx, TOLERANCE)
-        assertEquals(px(FACE_HEIGHT_MM), bottom.endYPx, TOLERANCE)
+        val sill = figures.getValue(Plan3dOpeningDimension.SILL)
+        assertTrue(sill.leader)
+        assertEquals(px(820.0), sill.startXPx, TOLERANCE)
+        assertEquals(px(820.0) - LABEL_GAP - LABEL_WIDTH, sill.label.leftPx, TOLERANCE)
+        assertEquals(px(1800.0), sill.startYPx, TOLERANCE)
+        assertEquals(px(FACE_HEIGHT_MM), sill.endYPx, TOLERANCE)
+    }
+
+    @Test
+    fun bindingsAppearOnlyWhenAsked() {
+        assertTrue(Plan3dOpeningDimension.OFFSET !in figures())
+        assertTrue(Plan3dOpeningDimension.SILL !in figures())
     }
 
     @Test
     fun everyLabelHitsItsOwnDimension() {
-        val figures = figures()
+        val figures = figures(includeBindings = true)
 
         figures.forEach { (dimension, figure) ->
             assertEquals(
@@ -56,7 +82,7 @@ class Plan3dDimensionLayoutTest {
 
     @Test
     fun aPointAwayFromTheLabelsSelectsNothing() {
-        val figures = figures()
+        val figures = figures(includeBindings = true)
 
         assertNull(
             Plan3dDimensionLayout.hit(
@@ -69,60 +95,48 @@ class Plan3dDimensionLayoutTest {
     }
 
     @Test
-    fun theToleranceGrowsTheLabelTouchArea() {
-        val figures = figures()
-        val width = figures.getValue(Plan3dOpeningDimension.WIDTH)
-        val above = width.label.topPx - 6f
+    fun aTapOnAnEdgeFindsThatSide() {
+        val box = box()
 
-        assertNull(
-            Plan3dDimensionLayout.hit(
-                figures = figures,
-                xPx = width.label.centerXPx,
-                yPx = above,
-                tolerancePx = 0f,
-            ),
+        assertEquals(
+            Plan3dOpeningDimension.TOP,
+            sideAt(box, xPx = px(1700.0), yPx = px(300.0) + 2f),
         )
         assertEquals(
-            Plan3dOpeningDimension.WIDTH,
-            Plan3dDimensionLayout.hit(
-                figures = figures,
-                xPx = width.label.centerXPx,
-                yPx = above,
-                tolerancePx = 8f,
-            ),
+            Plan3dOpeningDimension.BOTTOM,
+            sideAt(box, xPx = px(1700.0), yPx = px(1800.0) - 2f),
+        )
+        assertEquals(
+            Plan3dOpeningDimension.LEFT,
+            sideAt(box, xPx = px(1000.0) + 2f, yPx = px(1000.0)),
+        )
+        assertEquals(
+            Plan3dOpeningDimension.RIGHT,
+            sideAt(box, xPx = px(2400.0) - 2f, yPx = px(1000.0)),
         )
     }
 
     @Test
-    fun aMirroredFaceFlipsTheMeasurementSide() {
+    fun aTapInsideTheOpeningMissesEveryEdge() {
+        assertNull(sideAt(box(), xPx = px(1700.0), yPx = px(1000.0)))
+    }
+
+    @Test
+    fun aMirroredFaceSwapsTheVerticalSides() {
         val figures = figures(mirrored = true)
 
-        val offset = figures.getValue(Plan3dOpeningDimension.OFFSET)
-        assertEquals(px(3000.0), offset.startXPx, TOLERANCE)
-        assertEquals(px(4000.0), offset.endXPx, TOLERANCE)
+        val left = figures.getValue(Plan3dOpeningDimension.LEFT)
+        assertEquals(px(3000.0), left.startXPx, TOLERANCE)
+        assertTrue(left.label.leftPx > left.startXPx)
 
-        val bottom = figures.getValue(Plan3dOpeningDimension.BOTTOM)
-        assertEquals(px(3180.0), bottom.startXPx, TOLERANCE)
-        assertTrue(bottom.label.leftPx > bottom.startXPx)
-        assertEquals(px(1800.0), bottom.startYPx, TOLERANCE)
-        assertEquals(px(FACE_HEIGHT_MM), bottom.endYPx, TOLERANCE)
-    }
+        val right = figures.getValue(Plan3dOpeningDimension.RIGHT)
+        assertEquals(px(1600.0), right.startXPx, TOLERANCE)
+        assertTrue(right.label.leftPx < right.startXPx)
 
-    @Test
-    fun aFullHeightOpeningKeepsTheWidthLineInsideTheFace() {
-        val figures = figures(
-            box = Plan3dOpeningBox(
-                offsetMm = 1000.0,
-                bottomMm = 0.0,
-                widthMm = 1400.0,
-                heightMm = FACE_HEIGHT_MM,
-            ),
-        )
-
-        val width = figures.getValue(Plan3dOpeningDimension.WIDTH)
-        assertTrue(width.startYPx >= 0f)
-        assertTrue(width.label.topPx >= 0f)
-        assertTrue(width.label.topPx + LABEL_HEIGHT <= CANVAS_HEIGHT)
+        val sill = figures(includeBindings = true, mirrored = true)
+            .getValue(Plan3dOpeningDimension.SILL)
+        assertEquals(px(3180.0), sill.startXPx, TOLERANCE)
+        assertTrue(sill.label.leftPx > sill.startXPx)
     }
 
     @Test
@@ -144,6 +158,7 @@ class Plan3dDimensionLayoutTest {
             labelGapPx = LABEL_GAP,
             canvasWidthPx = CANVAS_WIDTH,
             canvasHeightPx = CANVAS_HEIGHT,
+            includeBindings = true,
             sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
         )
 
@@ -169,6 +184,7 @@ class Plan3dDimensionLayoutTest {
             labelGapPx = LABEL_GAP,
             canvasWidthPx = CANVAS_WIDTH,
             canvasHeightPx = CANVAS_HEIGHT,
+            includeBindings = true,
             sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
         )
 
@@ -177,14 +193,9 @@ class Plan3dDimensionLayoutTest {
 
     private fun figures(
         mirrored: Boolean = false,
-        box: Plan3dOpeningBox = Plan3dOpeningBox(
-            offsetMm = 1000.0,
-            bottomMm = 900.0,
-            widthMm = 1400.0,
-            heightMm = 1500.0,
-        ),
+        includeBindings: Boolean = false,
     ): Map<Plan3dOpeningDimension, Plan3dDimensionFigure> = Plan3dDimensionLayout.figures(
-        box = box,
+        box = box(),
         faceLengthMm = FACE_LENGTH_MM,
         faceHeightMm = FACE_HEIGHT_MM,
         mirrored = mirrored,
@@ -195,11 +206,33 @@ class Plan3dDimensionLayoutTest {
         labelGapPx = LABEL_GAP,
         canvasWidthPx = CANVAS_WIDTH,
         canvasHeightPx = CANVAS_HEIGHT,
+        includeBindings = includeBindings,
         sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
     )
 
-    /** Canvas x of a local coordinate from the start of the edge, without mirroring. */
-    private fun px(millimetersFromStart: Double): Float = (millimetersFromStart * SCALE).toFloat()
+    private fun sideAt(box: Plan3dOpeningBox, xPx: Float, yPx: Float): Plan3dOpeningDimension? =
+        Plan3dDimensionLayout.sideAt(
+            box = box,
+            faceLengthMm = FACE_LENGTH_MM,
+            faceHeightMm = FACE_HEIGHT_MM,
+            mirrored = false,
+            scalePxPerMm = SCALE,
+            originXPx = 0f,
+            originYPx = 0f,
+            xPx = xPx,
+            yPx = yPx,
+            tolerancePx = EDGE_TOLERANCE,
+        )?.dimension
+
+    private fun box(): Plan3dOpeningBox = Plan3dOpeningBox(
+        offsetMm = 1000.0,
+        bottomMm = 900.0,
+        widthMm = 1400.0,
+        heightMm = 1500.0,
+    )
+
+    /** Canvas x/y of a local coordinate from the start of the edge, without mirroring. */
+    private fun px(millimeters: Double): Float = (millimeters * SCALE).toFloat()
 
     private companion object {
         const val FACE_LENGTH_MM = 4000.0
@@ -211,6 +244,7 @@ class Plan3dDimensionLayoutTest {
         const val CANVAS_HEIGHT = 300f
         const val LABEL_WIDTH = 40f
         const val LABEL_HEIGHT = 10f
+        const val EDGE_TOLERANCE = 5f
         const val TOLERANCE = 1e-3f
     }
 }

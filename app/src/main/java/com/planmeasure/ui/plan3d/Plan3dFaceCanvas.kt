@@ -15,11 +15,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -40,15 +42,18 @@ import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plan3d.Plan3dFace
 import com.planmeasure.plan3d.Plan3dFaceGesture
 import com.planmeasure.plan3d.Plan3dGeometry
+import com.planmeasure.plan3d.Plan3dLabelRect
 import com.planmeasure.plan3d.Plan3dLabelSize
 import com.planmeasure.plan3d.Plan3dOpeningBox
 import com.planmeasure.plan3d.Plan3dOpeningDimension
+import com.planmeasure.plan3d.Plan3dOpeningDimensions
 import com.planmeasure.plan3d.Plan3dOpeningGrip
 import com.planmeasure.plan3d.Plan3dOpeningKind
 import com.planmeasure.plan3d.Plan3dOpeningRect
 import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanSize
 import com.planmeasure.ui.components.labelRes
+import com.planmeasure.ui.plans.MISMATCH_MARK
 import com.planmeasure.ui.plans.PlanViewport
 import com.planmeasure.ui.plans.SheetMargin
 import com.planmeasure.ui.plans.WorldTransform
@@ -58,15 +63,15 @@ import com.planmeasure.units.Length
 import com.planmeasure.units.LengthUnit
 
 /**
- * Flat editor of one wall face (ADR 0031, 0035).
+ * Flat editor of one wall face (ADR 0031, 0035, 0037).
  *
  * The wall is a fixed rectangle of its real length and height; openings are rectangles that touch
- * the face edges at most. In [Plan3dFaceTool.SELECT] a tap selects, a drag on the selected opening
- * moves it and a drag on a handle resizes it; in [Plan3dFaceTool.ADD] a drag draws a new opening
- * and a tap places the default size. Tapping one of the four dimension labels of the selected
- * opening opens the input of that dimension (ADR 0036). The canvas only previews a gesture: the
- * document is written once, on release, through [onUpdateOpening] or [onCreateOpening], so one
- * gesture is one undo step.
+ * the face edges at most. In [Plan3dFaceTool.SELECT] a tap selects, a tap on an opening edge or on
+ * one of its labels opens the input of that side, a drag on the selected opening moves it and a drag
+ * on a handle resizes it; in [Plan3dFaceTool.ADD] a drag draws a new opening and a tap places the
+ * default size. The selected opening also shows the two bindings with dashed leader lines. The
+ * canvas only previews a gesture: the document is written once, on release, through
+ * [onUpdateOpening] or [onCreateOpening], so one gesture is one undo step.
  */
 @Composable
 internal fun Plan3dFaceCanvas(
@@ -116,15 +121,16 @@ internal fun Plan3dFaceCanvas(
         effectiveRects.sortedBy { it.opening.id == selectedOpeningId }
     }
 
-    val sizeLabels = remember(effectiveRects, flaggedIds, document.unit) {
+    // Every opening shows the four measurements of its sides, selected or not, so the face reads
+    // like a plan drawing; only the bindings need the selected opening (ADR 0037).
+    val openingLabels = remember(effectiveRects, document.unit, unitLabel, labelStyle, textMeasurer) {
         effectiveRects.associate { rect ->
-            val mark = if (rect.opening.id in flaggedIds) "! " else ""
-            rect.opening.id to textMeasurer.measure(
-                AnnotatedString(
-                    mark + "${Length.format(rect.widthMm.toString(), document.unit)} × " +
-                        Length.format(rect.heightMm.toString(), document.unit),
-                ),
-                labelStyle,
+            rect.opening.id to dimensionLabelLayouts(
+                rect = rect,
+                unit = document.unit,
+                unitLabel = unitLabel,
+                measurer = textMeasurer,
+                style = labelStyle,
             )
         }
     }
@@ -144,21 +150,6 @@ internal fun Plan3dFaceCanvas(
             labelStyle,
         )
     }
-    val selectedLabels = remember(
-        selectedRect?.opening?.id,
-        selectedRect?.offsetMm,
-        selectedRect?.bottomMm,
-        selectedRect?.widthMm,
-        selectedRect?.heightMm,
-        document.unit,
-        unitLabel,
-        labelStyle,
-        textMeasurer,
-    ) {
-        selectedRect?.let { rect ->
-            dimensionLabelLayouts(rect, document.unit, unitLabel, textMeasurer, labelStyle)
-        }
-    }
 
     val liveViewport = rememberUpdatedState(viewport)
     val liveOnViewportChange = rememberUpdatedState(onViewportChange)
@@ -170,8 +161,7 @@ internal fun Plan3dFaceCanvas(
     val liveMirrored = rememberUpdatedState(mirrored)
     val liveSelectedId = rememberUpdatedState(selectedOpeningId)
     val liveOnTapDimension = rememberUpdatedState(onTapDimension)
-    val liveUnit = rememberUpdatedState(document.unit)
-    val liveUnitLabel = rememberUpdatedState(unitLabel)
+    val liveOpeningLabels = rememberUpdatedState(openingLabels)
 
     Canvas(
         modifier = modifier
@@ -223,16 +213,10 @@ internal fun Plan3dFaceCanvas(
                         selectedId = liveSelectedId.value,
                     )?.opening?.id
 
-                    // The dimension labels of the selected opening are the only labels a tap may
-                    // edit, so they are checked before the opening itself (ADR 0036).
-                    val dimensionFigures = selected?.let { rect ->
-                        val layouts = dimensionLabelLayouts(
-                            rect = rect,
-                            unit = liveUnit.value,
-                            unitLabel = liveUnitLabel.value,
-                            measurer = textMeasurer,
-                            style = labelStyle,
-                        )
+                    // Labels of every opening are tappable, bindings only of the selected one.
+                    // Tapping a side edge also opens its number, like a wall on a plan (ADR 0037).
+                    val labelEntries = liveRects.value.flatMap { rect ->
+                        val layouts = liveOpeningLabels.value[rect.opening.id].orEmpty()
                         Plan3dDimensionLayout.figures(
                             box = Plan3dFaceGesture.boxOf(rect),
                             faceLengthMm = currentFace.lengthMm,
@@ -245,23 +229,58 @@ internal fun Plan3dFaceCanvas(
                             labelGapPx = DIMENSION_LABEL_GAP.toPx(),
                             canvasWidthPx = size.width.toFloat(),
                             canvasHeightPx = size.height.toFloat(),
+                            includeBindings = rect.opening.id == liveSelectedId.value,
                             sizeOf = { dimension ->
-                                val layout = layouts[dimension]
-                                Plan3dLabelSize(
-                                    widthPx = layout?.size?.width?.toFloat() ?: 0f,
-                                    heightPx = layout?.size?.height?.toFloat() ?: 0f,
-                                )
+                                layouts[dimension].toLabelSize()
                             },
-                        )
+                        ).map { (dimension, figure) ->
+                            LabelEntry(rect.opening.id, dimension, figure)
+                        }
                     }
-                    val dimensionHit = dimensionFigures?.let { figures ->
-                        Plan3dDimensionLayout.hit(
-                            figures = figures,
-                            xPx = down.position.x,
-                            yPx = down.position.y,
-                            tolerancePx = LABEL_TOUCH_RADIUS.toPx(),
-                        )
+                    val labelHit = labelEntries
+                        .filter {
+                            it.figure.label.contains(
+                                down.position.x,
+                                down.position.y,
+                                LABEL_TOUCH_RADIUS.toPx(),
+                            )
+                        }
+                        .minByOrNull {
+                            Offset(
+                                it.figure.label.centerXPx - down.position.x,
+                                it.figure.label.centerYPx - down.position.y,
+                            ).getDistance()
+                        }
+                    val edgeHit = if (tool == Plan3dFaceTool.SELECT) {
+                        liveRects.value
+                            .mapNotNull { rect ->
+                                Plan3dDimensionLayout.sideAt(
+                                    box = Plan3dFaceGesture.boxOf(rect),
+                                    faceLengthMm = currentFace.lengthMm,
+                                    faceHeightMm = currentFace.heightMm,
+                                    mirrored = mirroredNow,
+                                    scalePxPerMm = transform.scale,
+                                    originXPx = transform.toPx(PlanPoint(0.0, 0.0)).x,
+                                    originYPx = transform.toPx(PlanPoint(0.0, 0.0)).y,
+                                    xPx = down.position.x,
+                                    yPx = down.position.y,
+                                    tolerancePx = EDGE_TOUCH_RADIUS.toPx(),
+                                )?.let { hit ->
+                                    EdgeEntry(rect.opening.id, hit.dimension, hit.distancePx)
+                                }
+                            }
+                            .minByOrNull { it.distancePx }
+                    } else {
+                        null
                     }
+                    // A binding points at a gap, so its dashed leader is a touch target as well as
+                    // its label.
+                    val leaderHit = labelEntries
+                        .filter { it.figure.leader }
+                        .map { it to it.figure.distanceTo(down.position.x, down.position.y) }
+                        .filter { it.second <= EDGE_TOUCH_RADIUS.toPx() }
+                        .minByOrNull { it.second }
+                        ?.first
 
                     var moved = false
                     var finished = false
@@ -374,16 +393,37 @@ internal fun Plan3dFaceCanvas(
                         }
                     } finally {
                         if (finished && pinch == null) {
-                            val dimension = dimensionHit
-                            val figure = dimension?.let { dimensionFigures?.get(it) }
-                            if (!moved && dimension != null && figure != null) {
+                            val tap = if (!moved) {
+                                (labelHit ?: leaderHit)?.let {
+                                    DimensionTap(
+                                        openingId = it.openingId,
+                                        dimension = it.dimension,
+                                        anchor = Offset(
+                                            it.figure.label.centerXPx,
+                                            it.figure.label.centerYPx,
+                                        ),
+                                    )
+                                } ?: edgeHit?.let { hit ->
+                                    val label = labelEntries.firstOrNull {
+                                        it.openingId == hit.openingId &&
+                                            it.dimension == hit.dimension
+                                    }?.figure?.label
+                                    DimensionTap(
+                                        openingId = hit.openingId,
+                                        dimension = hit.dimension,
+                                        anchor = label?.let {
+                                            Offset(it.centerXPx, it.centerYPx)
+                                        } ?: down.position,
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                            if (tap != null) {
                                 liveOnTapDimension.value(
-                                    selected.opening.id,
-                                    dimension,
-                                    Offset(
-                                        x = figure.label.centerXPx,
-                                        y = figure.label.centerYPx,
-                                    ),
+                                    tap.openingId,
+                                    tap.dimension,
+                                    tap.anchor,
                                 )
                             } else if (tool == Plan3dFaceTool.ADD) {
                                 val drawn = addPreview
@@ -483,25 +523,88 @@ internal fun Plan3dFaceCanvas(
                     width = if (active) 3.dp.toPx() else 1.5f.dp.toPx(),
                 ),
             )
-            // The selected opening shows its dimensions as separate labels instead of the size
-            // caption, so the same number is not printed twice (ADR 0036).
-            if (!active) {
-                drawCenteredLabel(
-                    layout = sizeLabels[rect.opening.id],
-                    center = transform.toPx(
-                        PlanPoint(
-                            faceLocalToWorld(
-                                face.lengthMm,
-                                rect.offsetMm + rect.widthMm / 2.0,
-                                mirrored,
-                            ),
-                            face.heightMm - rect.bottomMm - rect.heightMm / 2.0,
-                        ),
-                    ),
-                    color = if (flagged) colors.onErrorContainer else colors.onSurface,
+        }
+
+        // Every opening carries the four measurements of its sides on its edges, whether it is
+        // selected or not. The labels and the error highlights are drawn above all boxes; the
+        // selected opening comes last, so its numbers are always in front of unselected ones.
+        // Overlaps between the labels of one opening are left as they are (ADR 0037).
+        fun drawDimensions(rect: Plan3dOpeningRect, withBindings: Boolean) {
+            val mismatched = Plan3dOpeningDimensions.mismatchedDimensions(rect)
+            if (mismatched.isNotEmpty()) {
+                drawMismatchedSides(
+                    rect = rect,
+                    face = face,
+                    mirrored = mirrored,
+                    transform = transform,
+                    dimensions = mismatched,
+                    color = colors.error,
                 )
             }
+            val layouts = openingLabels[rect.opening.id].orEmpty()
+            val figures = Plan3dDimensionLayout.figures(
+                box = Plan3dFaceGesture.boxOf(rect),
+                faceLengthMm = face.lengthMm,
+                faceHeightMm = face.heightMm,
+                mirrored = mirrored,
+                scalePxPerMm = transform.scale,
+                originXPx = topLeft.x,
+                originYPx = topLeft.y,
+                gapPx = DIMENSION_GAP.toPx(),
+                labelGapPx = DIMENSION_LABEL_GAP.toPx(),
+                canvasWidthPx = size.width,
+                canvasHeightPx = size.height,
+                includeBindings = withBindings,
+                sizeOf = { dimension -> layouts[dimension].toLabelSize() },
+            )
+            figures.forEach { (dimension, figure) ->
+                if (figure.leader) {
+                    drawDimensionFigure(
+                        figure = figure,
+                        layout = layouts[dimension],
+                        lineColor = colors.tertiary,
+                        labelFill = colors.tertiaryContainer,
+                        labelContent = colors.onTertiaryContainer,
+                    )
+                } else {
+                    val differs = dimension in mismatched
+                    drawLabelChip(
+                        rect = figure.label,
+                        layout = layouts[dimension],
+                        fill = if (differs) colors.errorContainer else colors.primaryContainer,
+                        content = if (differs) {
+                            colors.onErrorContainer
+                        } else {
+                            colors.onPrimaryContainer
+                        },
+                    )
+                }
+            }
         }
+
+        drawCenteredLabel(
+            layout = wallLengthLabel,
+            center = Offset(
+                x = (topLeft.x + bottomRight.x) / 2f,
+                y = (topLeft.y - wallLengthLabel.size.height / 2f - 4.dp.toPx())
+                    .coerceAtLeast(2.dp.toPx()),
+            ),
+            color = colors.onSurfaceVariant,
+        )
+        drawText(
+            textLayoutResult = wallHeightLabel,
+            topLeft = Offset(
+                x = (bottomRight.x + 6.dp.toPx()).coerceAtMost(
+                    size.width - wallHeightLabel.size.width - 2.dp.toPx(),
+                ),
+                y = (topLeft.y + bottomRight.y - wallHeightLabel.size.height) / 2f,
+            ),
+            color = colors.onSurfaceVariant,
+        )
+
+        drawOrder
+            .filter { it.opening.id != selectedOpeningId }
+            .forEach { rect -> drawDimensions(rect, withBindings = false) }
 
         addPreview?.let { box ->
             val path = boxPath(box, face, transform, mirrored)
@@ -535,39 +638,7 @@ internal fun Plan3dFaceCanvas(
         }
 
         selectedRect?.let { rect ->
-            val figures = Plan3dDimensionLayout.figures(
-                box = Plan3dFaceGesture.boxOf(rect),
-                faceLengthMm = face.lengthMm,
-                faceHeightMm = face.heightMm,
-                mirrored = mirrored,
-                scalePxPerMm = transform.scale,
-                originXPx = topLeft.x,
-                originYPx = topLeft.y,
-                gapPx = DIMENSION_GAP.toPx(),
-                labelGapPx = DIMENSION_LABEL_GAP.toPx(),
-                canvasWidthPx = size.width,
-                canvasHeightPx = size.height,
-                sizeOf = { dimension ->
-                    val layout = selectedLabels?.get(dimension)
-                    Plan3dLabelSize(
-                        widthPx = layout?.size?.width?.toFloat() ?: 0f,
-                        heightPx = layout?.size?.height?.toFloat() ?: 0f,
-                    )
-                },
-            )
-            val labelColor = if (rect.opening.id in flaggedIds) {
-                colors.error
-            } else {
-                colors.onSurfaceVariant
-            }
-            figures.forEach { (dimension, figure) ->
-                drawDimensionFigure(
-                    figure = figure,
-                    layout = selectedLabels?.get(dimension),
-                    lineColor = colors.tertiary,
-                    labelColor = labelColor,
-                )
-            }
+            drawDimensions(rect, withBindings = true)
             drawResizeHandles(
                 box = Plan3dFaceGesture.boxOf(rect),
                 face = face,
@@ -577,31 +648,14 @@ internal fun Plan3dFaceCanvas(
                 ringColor = colors.primary,
             )
         }
-
-        drawCenteredLabel(
-            layout = wallLengthLabel,
-            center = Offset(
-                x = (topLeft.x + bottomRight.x) / 2f,
-                y = (topLeft.y - wallLengthLabel.size.height / 2f - 4.dp.toPx())
-                    .coerceAtLeast(2.dp.toPx()),
-            ),
-            color = colors.onSurfaceVariant,
-        )
-        drawText(
-            textLayoutResult = wallHeightLabel,
-            topLeft = Offset(
-                x = (bottomRight.x + 6.dp.toPx()).coerceAtMost(
-                    size.width - wallHeightLabel.size.width - 2.dp.toPx(),
-                ),
-                y = (topLeft.y + bottomRight.y - wallHeightLabel.size.height) / 2f,
-            ),
-            color = colors.onSurfaceVariant,
-        )
     }
 }
 
 private val SNAP_DISTANCE = 12.dp
 private val HANDLE_HIT_RADIUS = 20.dp
+
+/** Distance from an opening edge within which a tap belongs to that side. */
+private val EDGE_TOUCH_RADIUS = 10.dp
 
 /** Distance from the opening to its dimension lines, in screen pixels. */
 private val DIMENSION_GAP = 18.dp
@@ -614,6 +668,27 @@ private val LABEL_TOUCH_RADIUS = 8.dp
 
 /** A point on the face in local millimeters: from the start of the edge and from the floor. */
 private data class FacePoint(val offsetMm: Double, val bottomMm: Double)
+
+/** A dimension label of some opening, used to hit the label under a finger. */
+private data class LabelEntry(
+    val openingId: String,
+    val dimension: Plan3dOpeningDimension,
+    val figure: Plan3dDimensionFigure,
+)
+
+/** An opening edge under a finger. */
+private data class EdgeEntry(
+    val openingId: String,
+    val dimension: Plan3dOpeningDimension,
+    val distancePx: Float,
+)
+
+/** What a tap opens: the opening, its number and where to put the card. */
+private data class DimensionTap(
+    val openingId: String,
+    val dimension: Plan3dOpeningDimension,
+    val anchor: Offset,
+)
 
 private fun WorldTransform.toFacePoint(
     position: Offset,
@@ -682,7 +757,8 @@ private fun DrawScope.drawDimensionFigure(
     figure: Plan3dDimensionFigure,
     layout: TextLayoutResult?,
     lineColor: Color,
-    labelColor: Color,
+    labelFill: Color,
+    labelContent: Color,
 ) {
     val stroke = 1.dp.toPx()
     val tick = 4.dp.toPx()
@@ -711,19 +787,77 @@ private fun DrawScope.drawDimensionFigure(
             strokeWidth = stroke,
         )
     }
+    drawLabelChip(figure.label, layout, labelFill, labelContent)
+}
+
+/** A rounded background behind a dimension value, the same chip a plan and a survey use. */
+private fun DrawScope.drawLabelChip(
+    rect: Plan3dLabelRect,
+    layout: TextLayoutResult?,
+    fill: Color,
+    content: Color,
+) {
     layout ?: return
+    val paddingX = 5.dp.toPx()
+    val paddingY = 2.dp.toPx()
+    val height = layout.size.height + 2 * paddingY
+    drawRoundRect(
+        color = fill,
+        topLeft = Offset(rect.leftPx - paddingX, rect.topPx - paddingY),
+        size = Size(layout.size.width + 2 * paddingX, height),
+        cornerRadius = CornerRadius(height / 2f),
+    )
     drawText(
         textLayoutResult = layout,
-        topLeft = Offset(figure.label.leftPx, figure.label.topPx),
-        color = labelColor,
+        topLeft = Offset(rect.leftPx, rect.topPx),
+        color = content,
     )
 }
 
+/** Thickens the sides whose measurement the rectangle cannot hold, so the error is visible. */
+private fun DrawScope.drawMismatchedSides(
+    rect: Plan3dOpeningRect,
+    face: Plan3dFace,
+    mirrored: Boolean,
+    transform: WorldTransform,
+    dimensions: Set<Plan3dOpeningDimension>,
+    color: Color,
+) {
+    val box = Plan3dFaceGesture.boxOf(rect)
+    val startDisplay = faceLocalToWorld(face.lengthMm, box.offsetMm, mirrored)
+    val endDisplay = faceLocalToWorld(face.lengthMm, box.rightMm, mirrored)
+    val left = minOf(startDisplay, endDisplay)
+    val right = maxOf(startDisplay, endDisplay)
+    val top = face.heightMm - box.topMm
+    val bottom = face.heightMm - box.bottomMm
+    val strokeWidth = 3.dp.toPx()
+
+    fun line(from: PlanPoint, to: PlanPoint) {
+        drawLine(
+            color = color,
+            start = transform.toPx(from),
+            end = transform.toPx(to),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+    }
+
+    dimensions.forEach { dimension ->
+        when (dimension) {
+            Plan3dOpeningDimension.TOP -> line(PlanPoint(left, top), PlanPoint(right, top))
+            Plan3dOpeningDimension.BOTTOM -> line(PlanPoint(left, bottom), PlanPoint(right, bottom))
+            Plan3dOpeningDimension.LEFT -> line(PlanPoint(startDisplay, top), PlanPoint(startDisplay, bottom))
+            Plan3dOpeningDimension.RIGHT -> line(PlanPoint(endDisplay, top), PlanPoint(endDisplay, bottom))
+            Plan3dOpeningDimension.OFFSET, Plan3dOpeningDimension.SILL -> Unit
+        }
+    }
+}
+
 /**
- * Text layouts of the four dimension labels, measured once for a given opening and unit.
+ * Text layouts of the six numbers of one opening, measured once for a given rect and unit.
  *
  * Hit testing and drawing call this separately but get the same sizes, so a tap opens the label
- * the user sees.
+ * the user sees. A side whose measurement the rectangle cannot hold carries the `≈` mark.
  */
 private fun dimensionLabelLayouts(
     rect: Plan3dOpeningRect,
@@ -731,19 +865,26 @@ private fun dimensionLabelLayouts(
     unitLabel: String,
     measurer: TextMeasurer,
     style: TextStyle,
-): Map<Plan3dOpeningDimension, TextLayoutResult> {
-    fun measure(millimeters: Double): TextLayoutResult = measurer.measure(
-        AnnotatedString("${Length.format(millimeters.toString(), unit)} $unitLabel"),
-        style,
-    )
+): Map<Plan3dOpeningDimension, TextLayoutResult> =
+    Plan3dOpeningDimension.entries.associateWith { dimension ->
+        val value = Plan3dOpeningDimensions.displayedMm(rect, dimension)
+        val mark = if (Plan3dOpeningDimensions.isMismatched(rect, dimension)) {
+            MISMATCH_MARK
+        } else {
+            ""
+        }
+        val text = if (value == null) {
+            ""
+        } else {
+            "$mark${Length.format(value.toString(), unit)} $unitLabel"
+        }
+        measurer.measure(AnnotatedString(text), style)
+    }
 
-    return mapOf(
-        Plan3dOpeningDimension.WIDTH to measure(rect.widthMm),
-        Plan3dOpeningDimension.HEIGHT to measure(rect.heightMm),
-        Plan3dOpeningDimension.OFFSET to measure(rect.offsetMm),
-        Plan3dOpeningDimension.BOTTOM to measure(rect.bottomMm),
-    )
-}
+private fun TextLayoutResult?.toLabelSize(): Plan3dLabelSize = Plan3dLabelSize(
+    widthPx = this?.size?.width?.toFloat() ?: 0f,
+    heightPx = this?.size?.height?.toFloat() ?: 0f,
+)
 
 private fun DrawScope.drawResizeHandles(
     box: Plan3dOpeningBox,

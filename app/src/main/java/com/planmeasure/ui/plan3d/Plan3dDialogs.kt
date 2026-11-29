@@ -34,15 +34,14 @@ import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plan3d.Plan3dFace
 import com.planmeasure.plan3d.Plan3dGeometry
 import com.planmeasure.plan3d.Plan3dOpening
+import com.planmeasure.plan3d.Plan3dOpeningDimension
+import com.planmeasure.plan3d.Plan3dOpeningDimensions
 import com.planmeasure.plan3d.Plan3dOpeningKind
 import com.planmeasure.plan3d.Plan3dOpeningProblem
 import com.planmeasure.ui.components.LengthInputField
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthInput
 import com.planmeasure.units.toCanonicalMillimeters
-
-/** Which field of an opening the next rangefinder reading fills. */
-internal enum class Plan3dOpeningField { OFFSET, BOTTOM, WIDTH, HEIGHT }
 
 /**
  * Height of the whole model.
@@ -141,11 +140,13 @@ internal fun Plan3dHeightDialog(
 }
 
 /**
- * Values of one opening.
+ * Values of one opening: the four measured sides, the two bindings and the type.
  *
- * The four dimensions are the same values the user would put on a drawing; the rangefinder fills
- * the field selected in [Plan3dOpeningField]. A syntactically valid rectangle that does not fit the
- * wall is refused here, and the stored opening keeps its previous values.
+ * The sides are independent measurements: a real window may be wider at the top than at the
+ * bottom, and the rectangle follows the oldest measurement of each orientation while the other one
+ * stays a label marked `≈` (ADR 0037). The rangefinder fills the field selected in
+ * [Plan3dOpeningDimension]. The dialog returns canonical millimeters, so it never depends on how
+ * the same number is written in the unit of the plan.
  */
 @Composable
 internal fun Plan3dOpeningDialog(
@@ -156,36 +157,52 @@ internal fun Plan3dOpeningDialog(
     connected: Boolean,
     onSave: (
         kind: Plan3dOpeningKind,
-        offset: String,
-        bottom: String,
-        width: String,
-        height: String,
+        offsetMm: String,
+        sillMm: String,
+        sideValuesMm: Map<Plan3dOpeningDimension, String>,
         comment: String,
     ) -> Boolean,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val unit = document.unit
+    val rect = remember(opening, face.lengthMm, face.heightMm) {
+        Plan3dGeometry.rect(opening, face.lengthMm, face.heightMm)
+    }
+    fun displayed(dimension: Plan3dOpeningDimension): String =
+        Plan3dOpeningDimensions.displayedMm(rect, dimension)
+            ?.let { Length.format(it.toString(), unit) }
+            .orEmpty()
+
     var offset by rememberSaveable(opening.id) {
         mutableStateOf(Length.format(opening.offsetMm, unit))
     }
-    var bottom by rememberSaveable(opening.id) {
+    var sill by rememberSaveable(opening.id) {
         mutableStateOf(Length.format(opening.bottomMm, unit))
     }
-    var width by rememberSaveable(opening.id) {
-        mutableStateOf(Length.format(opening.widthMm, unit))
+    var top by rememberSaveable(opening.id) {
+        mutableStateOf(displayed(Plan3dOpeningDimension.TOP))
     }
-    var height by rememberSaveable(opening.id) {
-        mutableStateOf(Length.format(opening.heightMm, unit))
+    var bottomSide by rememberSaveable(opening.id) {
+        mutableStateOf(displayed(Plan3dOpeningDimension.BOTTOM))
+    }
+    var left by rememberSaveable(opening.id) {
+        mutableStateOf(displayed(Plan3dOpeningDimension.LEFT))
+    }
+    var right by rememberSaveable(opening.id) {
+        mutableStateOf(displayed(Plan3dOpeningDimension.RIGHT))
     }
     var kind by rememberSaveable(opening.id) { mutableStateOf(opening.kind) }
     var comment by rememberSaveable(opening.id) { mutableStateOf(opening.comment) }
     // The field selected for input is the target of the next rangefinder reading; there is no
     // separate "choose a field" command.
-    var activeField by remember(opening.id) { mutableStateOf<Plan3dOpeningField?>(null) }
+    var activeField by remember(opening.id) {
+        mutableStateOf<Plan3dOpeningDimension?>(null)
+    }
     var showDelete by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf(false) }
     var received by remember { mutableStateOf<String?>(null) }
+    val now = remember(opening.id) { System.currentTimeMillis() }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(activeField, lifecycleOwner) {
@@ -197,26 +214,40 @@ internal fun Plan3dOpeningDialog(
                     ?: return@collect
                 received = text
                 when (field) {
-                    Plan3dOpeningField.OFFSET -> offset = text
-                    Plan3dOpeningField.BOTTOM -> bottom = text
-                    Plan3dOpeningField.WIDTH -> width = text
-                    Plan3dOpeningField.HEIGHT -> height = text
+                    Plan3dOpeningDimension.OFFSET -> offset = text
+                    Plan3dOpeningDimension.SILL -> sill = text
+                    Plan3dOpeningDimension.TOP -> top = text
+                    Plan3dOpeningDimension.BOTTOM -> bottomSide = text
+                    Plan3dOpeningDimension.LEFT -> left = text
+                    Plan3dOpeningDimension.RIGHT -> right = text
                 }
             }
         }
     }
 
-    val parsed = Plan3dGeometry.rect(
-        opening = opening.copy(
-            offsetMm = LengthInput.normalizeNonNegative(offset, unit) ?: "",
-            bottomMm = LengthInput.normalizeNonNegative(bottom, unit) ?: "",
-            widthMm = LengthInput.normalize(width, unit) ?: "",
-            heightMm = LengthInput.normalize(height, unit) ?: "",
-        ),
-        faceLengthMm = face.lengthMm,
-        faceHeightMm = face.heightMm,
+    val offsetMm = LengthInput.normalizeNonNegative(offset, unit)
+    val sillMm = LengthInput.normalizeNonNegative(sill, unit)
+    val sideValues = mapOf(
+        Plan3dOpeningDimension.TOP to LengthInput.normalize(top, unit),
+        Plan3dOpeningDimension.BOTTOM to LengthInput.normalize(bottomSide, unit),
+        Plan3dOpeningDimension.LEFT to LengthInput.normalize(left, unit),
+        Plan3dOpeningDimension.RIGHT to LengthInput.normalize(right, unit),
     )
-    val problem = parsed.problem
+    val validInputs = offsetMm != null && sillMm != null && sideValues.values.all { it != null }
+    val problem = if (validInputs) {
+        val preview = Plan3dOpeningDimensions.withChanges(
+            opening = opening,
+            rect = rect,
+            valuesMm = sideValues.mapValues { it.value.orEmpty() },
+            updatedAt = now,
+        ).copy(
+            offsetMm = offsetMm ?: opening.offsetMm,
+            bottomMm = sillMm ?: opening.bottomMm,
+        )
+        Plan3dGeometry.rect(preview, face.lengthMm, face.heightMm).problem
+    } else {
+        null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -251,37 +282,57 @@ internal fun Plan3dOpeningDialog(
                     label = stringResource(R.string.plan3d_opening_offset),
                     placeholder = stringResource(R.string.plan3d_height_hint),
                     modifier = Modifier.onFocusChanged { focus ->
-                        if (focus.isFocused) activeField = Plan3dOpeningField.OFFSET
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.OFFSET
                     },
                 )
                 LengthInputField(
-                    value = bottom,
+                    value = sill,
                     unit = unit,
-                    onValueChange = { bottom = it },
+                    onValueChange = { sill = it },
                     label = stringResource(R.string.plan3d_opening_bottom),
                     placeholder = stringResource(R.string.plan3d_height_hint),
                     modifier = Modifier.onFocusChanged { focus ->
-                        if (focus.isFocused) activeField = Plan3dOpeningField.BOTTOM
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.SILL
                     },
                 )
                 LengthInputField(
-                    value = width,
+                    value = top,
                     unit = unit,
-                    onValueChange = { width = it },
-                    label = stringResource(R.string.plan3d_opening_width),
+                    onValueChange = { top = it },
+                    label = stringResource(R.string.plan3d_opening_side_top),
                     placeholder = stringResource(R.string.plan3d_height_hint),
                     modifier = Modifier.onFocusChanged { focus ->
-                        if (focus.isFocused) activeField = Plan3dOpeningField.WIDTH
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.TOP
                     },
                 )
                 LengthInputField(
-                    value = height,
+                    value = bottomSide,
                     unit = unit,
-                    onValueChange = { height = it },
-                    label = stringResource(R.string.plan3d_opening_height),
+                    onValueChange = { bottomSide = it },
+                    label = stringResource(R.string.plan3d_opening_side_bottom),
                     placeholder = stringResource(R.string.plan3d_height_hint),
                     modifier = Modifier.onFocusChanged { focus ->
-                        if (focus.isFocused) activeField = Plan3dOpeningField.HEIGHT
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.BOTTOM
+                    },
+                )
+                LengthInputField(
+                    value = left,
+                    unit = unit,
+                    onValueChange = { left = it },
+                    label = stringResource(R.string.plan3d_opening_side_left),
+                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    modifier = Modifier.onFocusChanged { focus ->
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.LEFT
+                    },
+                )
+                LengthInputField(
+                    value = right,
+                    unit = unit,
+                    onValueChange = { right = it },
+                    label = stringResource(R.string.plan3d_opening_side_right),
+                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    modifier = Modifier.onFocusChanged { focus ->
+                        if (focus.isFocused) activeField = Plan3dOpeningDimension.RIGHT
                     },
                 )
                 if (connected) {
@@ -311,14 +362,16 @@ internal fun Plan3dOpeningDialog(
                     minLines = 1,
                     maxLines = 3,
                 )
-                if (rejected || problem != null) {
+                if (rejected || !validInputs || problem != null) {
                     Text(
                         text = stringResource(
                             when (problem) {
                                 Plan3dOpeningProblem.OUT_OF_BOUNDS ->
                                     R.string.plan3d_opening_out_of_bounds
+
                                 Plan3dOpeningProblem.INVALID_VALUE ->
                                     R.string.plan3d_opening_invalid
+
                                 null -> R.string.plan3d_opening_invalid
                             },
                         ),
@@ -331,14 +384,24 @@ internal fun Plan3dOpeningDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val saved = onSave(kind, offset, bottom, width, height, comment)
+                    if (!validInputs) {
+                        rejected = true
+                        return@TextButton
+                    }
+                    val saved = onSave(
+                        kind,
+                        offsetMm,
+                        sillMm,
+                        sideValues.mapValues { it.value.orEmpty() },
+                        comment,
+                    )
                     if (saved) {
                         onDismiss()
                     } else {
                         rejected = true
                     }
                 },
-                enabled = problem == null,
+                enabled = validInputs && problem == null,
             ) {
                 Text(stringResource(R.string.action_save))
             }

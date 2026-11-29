@@ -65,9 +65,13 @@ object Plan3dMeasurements {
         val gross = face.lengthMm * face.heightMm
         val invalid = rects.filter { !it.isValid }.map { it.opening.id }
         val overlapping = Plan3dGeometry.overlappingOpeningIds(rects).toList()
+        val sidesMismatched = rects.any {
+            Plan3dOpeningDimensions.mismatchedDimensions(it).isNotEmpty()
+        }
         val mismatched = edgeId in PlanScale.mismatchedEdgeIds(document.base) ||
             invalid.isNotEmpty() ||
-            overlapping.isNotEmpty()
+            overlapping.isNotEmpty() ||
+            sidesMismatched
         return FaceMeasurement(
             edgeId = edgeId,
             lengthMm = face.lengthMm,
