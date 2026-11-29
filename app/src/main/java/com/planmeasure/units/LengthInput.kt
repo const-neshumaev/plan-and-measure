@@ -55,6 +55,22 @@ object LengthInput {
     }
 
     /**
+     * Returns the canonical millimeters of [raw] when zero is allowed, or `null` otherwise.
+     *
+     * Used by fields where zero is a real value: an opening may start at the corner of a wall or
+     * on the floor, unlike a wall length or a height. The mask still comes from [filter].
+     */
+    fun normalizeNonNegative(raw: String, unit: LengthUnit): String? {
+        val trimmed = raw.trim()
+        if (!pattern.matches(trimmed)) return null
+        val number = trimmed.trimEnd('.', ',').replace(',', '.')
+        val value = runCatching { BigDecimal(number) }.getOrNull() ?: return null
+        if (value.signum() < 0) return null
+        if (value.stripTrailingZeros().scale() > unit.displayDecimals) return null
+        return Length.toMillimeters(value, unit)
+    }
+
+    /**
      * Returns the canonical millimeters of [raw], or `null` when it is not a usable value.
      *
      * A trailing separator is read as a whole number: `10.` and `10,` mean 10.

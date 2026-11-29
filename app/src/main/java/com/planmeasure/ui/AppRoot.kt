@@ -14,6 +14,7 @@ import com.planmeasure.ui.connect.ConnectScreen
 import com.planmeasure.ui.home.HomeScreen
 import com.planmeasure.ui.lab.LabFlow
 import com.planmeasure.ui.measurements.MeasurementsFlow
+import com.planmeasure.ui.plan3d.Plan3dFlow
 import com.planmeasure.ui.plans.PlansFlow
 import com.planmeasure.ui.projects.ProjectsFlow
 import com.planmeasure.ui.sections.SettingsScreen
@@ -22,6 +23,7 @@ import com.planmeasure.ui.survey.SurveyFlow
 enum class HomeSection {
     Measurements,
     Plans,
+    Plan3d,
     Projects,
     Capture,
     Settings,
@@ -48,6 +50,7 @@ fun AppRoot(
         enabled = section != null &&
             section != HomeSection.Measurements &&
             section != HomeSection.Plans &&
+            section != HomeSection.Plan3d &&
             section != HomeSection.Projects &&
             section != HomeSection.Capture &&
             !labOpen &&
@@ -69,7 +72,6 @@ fun AppRoot(
             viewModel = viewModel,
             onOpenSection = { section = it },
             onOpenConnect = { connectOpen = true },
-            onOpenLab = { labOpen = true },
         )
 
         HomeSection.Measurements -> MeasurementsFlow(
@@ -79,6 +81,14 @@ fun AppRoot(
         )
 
         HomeSection.Plans -> PlansFlow(
+            labViewModel = viewModel,
+            showHints = settings.showHints,
+            showMagnifier = settings.showMagnifier,
+            onExit = { section = null },
+            onOpenConnect = { connectOpen = true },
+        )
+
+        HomeSection.Plan3d -> Plan3dFlow(
             labViewModel = viewModel,
             showHints = settings.showHints,
             showMagnifier = settings.showMagnifier,
@@ -108,6 +118,7 @@ fun AppRoot(
             settingsViewModel = settingsViewModel,
             onBack = { section = null },
             onLanguageChanged = onLanguageChanged,
+            onOpenLab = { labOpen = true },
         )
     }
 }

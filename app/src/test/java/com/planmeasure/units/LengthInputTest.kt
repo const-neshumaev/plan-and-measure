@@ -67,6 +67,15 @@ class LengthInputTest {
     }
 
     @Test
+    fun allowsZeroWhereItIsARealValue() {
+        assertEquals("0", LengthInput.normalizeNonNegative("0", LengthUnit.METERS))
+        assertEquals("0", LengthInput.normalizeNonNegative("0.000", LengthUnit.METERS))
+        assertEquals("900", LengthInput.normalizeNonNegative("0.9", LengthUnit.METERS))
+        assertNull(LengthInput.normalizeNonNegative("-1", LengthUnit.METERS))
+        assertNull(LengthInput.normalizeNonNegative("", LengthUnit.METERS))
+    }
+
+    @Test
     fun rejectsMalformedValues() {
         assertNull(LengthInput.normalize("", LengthUnit.METERS))
         assertNull(LengthInput.normalize(".", LengthUnit.METERS))

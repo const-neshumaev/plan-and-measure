@@ -985,7 +985,7 @@ private data class PendingEdgeSplit(
 
 /** Link status above the sheet; a reading is useful only while the rangefinder is connected. */
 @Composable
-private fun PlanConnectBanner(
+internal fun PlanConnectBanner(
     connected: Boolean,
     onConnect: () -> Unit,
     modifier: Modifier = Modifier,
