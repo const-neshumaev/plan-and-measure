@@ -60,6 +60,7 @@ import com.planmeasure.R
 import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plan3d.Plan3dGeometry
 import com.planmeasure.plan3d.Plan3dMeasurements
+import com.planmeasure.plan3d.Plan3dProjection
 import com.planmeasure.plan3d.Plan3dViewport
 import com.planmeasure.plan3d.Plan3dViewModel
 import com.planmeasure.plans.PlanEditing
@@ -666,9 +667,19 @@ fun Plan3dEditorScreen(
                     if (current == null) {
                         LaunchedEffect(Unit) { tool = Plan3dTool.View }
                     } else {
+                        // The flat face is mirrored to the side the wall was seen from, so the
+                        // user's left in 3D stays the same left in the editor (ADR 0034).
+                        val mirrored = remember(plan.id, current.edgeId) {
+                            Plan3dProjection.isFaceSeenFromOutside(
+                                document = plan,
+                                edgeId = current.edgeId,
+                                viewport = viewport,
+                            ) == false
+                        }
                         Plan3dFaceEditor(
                             document = plan,
                             face = current,
+                            mirrored = mirrored,
                             viewModel = viewModel,
                             labViewModel = labViewModel,
                             connected = gattState.connected,

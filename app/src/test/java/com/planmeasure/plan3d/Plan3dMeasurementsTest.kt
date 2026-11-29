@@ -60,6 +60,23 @@ class Plan3dMeasurementsTest {
     }
 
     @Test
+    fun overlappingOpeningsMarkTheWallApproximate() {
+        val document = rectangleDocument(
+            openings = listOf(
+                opening(edgeId = "bottom", offsetMm = "0", bottomMm = "0", width = "1000", height = "1000"),
+                opening(edgeId = "bottom", offsetMm = "500", bottomMm = "0", width = "1000", height = "1000"),
+            ),
+        )
+
+        val walls = requireNotNull(Plan3dMeasurements.measureWalls(document))
+        val bottom = walls.faces.first { it.edgeId == "bottom" }
+
+        assertEquals(2, bottom.overlapOpeningIds.size)
+        assertTrue(bottom.mismatched)
+        assertTrue(walls.mismatched)
+    }
+
+    @Test
     fun anInvalidRectangleIsDetectedPerOpening() {
         val face = requireNotNull(Plan3dGeometry.face(rectangleDocument(), "bottom"))
         val rect = Plan3dGeometry.rect(

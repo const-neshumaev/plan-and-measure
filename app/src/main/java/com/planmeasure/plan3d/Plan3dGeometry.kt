@@ -131,36 +131,224 @@ object Plan3dGeometry {
     }
 
     /**
+     * Boundary of one wall with the valid openings cut out, as closed loops in millimeters.
+     *
+     * Local coordinates run from the start of the wall along its length and from the floor up. An
+     * opening that touches an edge becomes a notch in this boundary instead of a separate loop, so
+     * a door reaching the floor leaves no line under it and the wall looks like a real recess.
+     * Invalid openings are ignored, the same way they are not subtracted from the area (ADR 0031).
+     */
+    fun wallOutline(
+        lengthMm: Double,
+        heightMm: Double,
+        rects: List<Plan3dOpeningRect>,
+    ): List<List<PlanPoint>> {
+        if (!lengthMm.isFinite() || !heightMm.isFinite() || lengthMm <= 0.0 || heightMm <= 0.0) {
+            return emptyList()
+        }
+        val openings = rects.filter { it.isValid }
+        if (openings.isEmpty()) {
+            return listOf(rectangleLoop(lengthMm, heightMm))
+        }
+
+        val xs = boundaryCoordinates(
+            size = lengthMm,
+            starts = openings.map { it.offsetMm },
+            ends = openings.map { it.offsetMm + it.widthMm },
+        )
+        val ys = boundaryCoordinates(
+            size = heightMm,
+            starts = openings.map { it.bottomMm },
+            ends = openings.map { it.bottomMm + it.heightMm },
+        )
+        // The probe stays inside the nearest cell, so it never crosses another boundary. The floor
+        // keeps it representable when two coordinates are nearly, but not exactly, equal.
+        val probe = (minOf(minimumGap(xs), minimumGap(ys)) / 4.0)
+            .coerceAtLeast(maxOf(lengthMm, heightMm) * 1e-9)
+
+        fun inside(x: Double, y: Double): Boolean =
+            insideOutline(x, y, lengthMm, heightMm, openings)
+
+        val segments = mutableListOf<Pair<Int, Int>>()
+        fun key(i: Int, j: Int): Int = i * ys.size + j
+        for (i in xs.indices) {
+            for (j in 0 until ys.size - 1) {
+                val middleY = (ys[j] + ys[j + 1]) / 2.0
+                if (inside(xs[i] - probe, middleY) != inside(xs[i] + probe, middleY)) {
+                    segments += key(i, j) to key(i, j + 1)
+                }
+            }
+        }
+        for (j in ys.indices) {
+            for (i in 0 until xs.size - 1) {
+                val middleX = (xs[i] + xs[i + 1]) / 2.0
+                if (inside(middleX, ys[j] - probe) != inside(middleX, ys[j] + probe)) {
+                    segments += key(i, j) to key(i + 1, j)
+                }
+            }
+        }
+        if (segments.isEmpty()) return emptyList()
+
+        val adjacency = HashMap<Int, MutableList<Int>>()
+        segments.forEachIndexed { index, segment ->
+            adjacency.getOrPut(segment.first) { mutableListOf() }.add(index)
+            adjacency.getOrPut(segment.second) { mutableListOf() }.add(index)
+        }
+        val used = BooleanArray(segments.size)
+        val loops = mutableListOf<List<PlanPoint>>()
+        for (start in segments.indices) {
+            if (used[start]) continue
+            used[start] = true
+            val chain = ArrayDeque<Int>()
+            chain.addLast(segments[start].first)
+            chain.addLast(segments[start].second)
+            extendChain(chain, segments[start].second, adjacency, segments, used, append = true)
+            extendChain(chain, segments[start].first, adjacency, segments, used, append = false)
+            loops += chain.map { key -> PlanPoint(xs[key / ys.size], ys[key % ys.size]) }
+        }
+        return loops
+    }
+
+    private fun rectangleLoop(lengthMm: Double, heightMm: Double): List<PlanPoint> = listOf(
+        PlanPoint(0.0, 0.0),
+        PlanPoint(lengthMm, 0.0),
+        PlanPoint(lengthMm, heightMm),
+        PlanPoint(0.0, heightMm),
+    )
+
+    private fun boundaryCoordinates(
+        size: Double,
+        starts: List<Double>,
+        ends: List<Double>,
+    ): List<Double> = (listOf(0.0, size) + starts + ends)
+        .map { it.coerceIn(0.0, size) + 0.0 }
+        .sorted()
+        .distinct()
+
+    private fun minimumGap(values: List<Double>): Double =
+        values.zipWithNext { first, second -> second - first }
+            .filter { it > 0.0 }
+            .minOrNull()
+            ?: 1.0
+
+    private fun insideOutline(
+        x: Double,
+        y: Double,
+        lengthMm: Double,
+        heightMm: Double,
+        openings: List<Plan3dOpeningRect>,
+    ): Boolean {
+        if (x <= 0.0 || x >= lengthMm || y <= 0.0 || y >= heightMm) return false
+        return openings.none { rect ->
+            x > rect.offsetMm && x < rect.offsetMm + rect.widthMm &&
+                y > rect.bottomMm && y < rect.bottomMm + rect.heightMm
+        }
+    }
+
+    /** Walks unused boundary segments from [from] and appends or prepends their far ends. */
+    private fun extendChain(
+        chain: ArrayDeque<Int>,
+        from: Int,
+        adjacency: Map<Int, List<Int>>,
+        segments: List<Pair<Int, Int>>,
+        used: BooleanArray,
+        append: Boolean,
+    ) {
+        var current = from
+        while (true) {
+            val next = adjacency[current]?.firstOrNull { !used[it] } ?: return
+            used[next] = true
+            val segment = segments[next]
+            val other = if (segment.first == current) segment.second else segment.first
+            if (append) chain.addLast(other) else chain.addFirst(other)
+            current = other
+        }
+    }
+
+    /**
      * Values for a new opening that fits the face.
      *
-     * A door starts on the floor, a window has a sill; both are centred on the wall and shrink to
-     * the face when the wall is smaller than the usual size.
+     * A door starts on the floor, a window has a sill; both are centred on [centerOffsetMm] and
+     * shrink to the face when the wall is smaller than the usual size.
      */
     fun defaultOpening(
         face: Plan3dFace,
         kind: Plan3dOpeningKind,
         id: String,
+        centerOffsetMm: Double = face.lengthMm / 2.0,
     ): Plan3dOpening {
         val width = min(defaultWidth(kind), face.lengthMm).coerceAtLeast(1.0)
         val height = min(defaultHeight(kind), face.heightMm).coerceAtLeast(1.0)
         val bottom = min(defaultBottom(kind), (face.heightMm - height).coerceAtLeast(0.0))
-        val offset = ((face.lengthMm - width) / 2.0).coerceAtLeast(0.0)
+        val offset = (centerOffsetMm - width / 2.0)
+            .coerceIn(0.0, (face.lengthMm - width).coerceAtLeast(0.0))
         return Plan3dOpening(
             id = id,
             edgeId = face.edgeId,
             kind = kind,
-            offsetMm = millimeters(offset),
-            bottomMm = millimeters(bottom),
-            widthMm = millimeters(width),
-            heightMm = millimeters(height),
+            offsetMm = canonicalMillimeters(offset),
+            bottomMm = canonicalMillimeters(bottom),
+            widthMm = canonicalMillimeters(width),
+            heightMm = canonicalMillimeters(height),
         )
     }
 
-    /** Canonical millimeters text without a fraction for the generated defaults. */
-    private fun millimeters(value: Double): String = BigDecimal.valueOf(value)
-        .setScale(0, RoundingMode.HALF_UP)
+    /** Canonical millimeters text for generated default and gesture values. */
+    fun canonicalMillimeters(value: Double): String = BigDecimal.valueOf(value)
+        .setScale(6, RoundingMode.HALF_UP)
         .stripTrailingZeros()
         .toPlainString()
+
+    /**
+     * Ids of valid openings that overlap another valid opening of the same face.
+     *
+     * Touching edges are allowed: an opening flush to another one is unusual but not a crossing.
+     * The overlap is only reported; what to do with it in the areas is a separate decision.
+     */
+    fun overlappingOpeningIds(rects: List<Plan3dOpeningRect>): Set<String> {
+        val valid = rects.filter { it.isValid }
+        val result = mutableSetOf<String>()
+        for (first in valid.indices) {
+            for (second in first + 1 until valid.size) {
+                if (overlap(valid[first], valid[second])) {
+                    result += valid[first].opening.id
+                    result += valid[second].opening.id
+                }
+            }
+        }
+        return result
+    }
+
+    private fun overlap(first: Plan3dOpeningRect, second: Plan3dOpeningRect): Boolean =
+        first.offsetMm + EPSILON < second.offsetMm + second.widthMm &&
+            second.offsetMm + EPSILON < first.offsetMm + first.widthMm &&
+            first.bottomMm + EPSILON < second.bottomMm + second.heightMm &&
+            second.bottomMm + EPSILON < first.bottomMm + first.heightMm
+
+    /** Bounds problem of a gesture box, or `null` when it fits the face. */
+    fun boxProblem(
+        box: Plan3dOpeningBox,
+        faceLengthMm: Double,
+        faceHeightMm: Double,
+    ): Plan3dOpeningProblem? {
+        if (!box.offsetMm.isFinite() || !box.bottomMm.isFinite() ||
+            !box.widthMm.isFinite() || !box.heightMm.isFinite()
+        ) {
+            return Plan3dOpeningProblem.INVALID_VALUE
+        }
+        if (box.offsetMm < 0.0 || box.bottomMm < 0.0 ||
+            box.widthMm <= 0.0 || box.heightMm <= 0.0
+        ) {
+            return Plan3dOpeningProblem.INVALID_VALUE
+        }
+        return if (box.offsetMm + box.widthMm > faceLengthMm + EPSILON ||
+            box.bottomMm + box.heightMm > faceHeightMm + EPSILON
+        ) {
+            Plan3dOpeningProblem.OUT_OF_BOUNDS
+        } else {
+            null
+        }
+    }
 
     private fun defaultWidth(kind: Plan3dOpeningKind): Double = when (kind) {
         Plan3dOpeningKind.WINDOW -> 1400.0

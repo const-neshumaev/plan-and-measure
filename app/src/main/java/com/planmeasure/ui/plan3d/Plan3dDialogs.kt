@@ -382,7 +382,7 @@ internal fun Plan3dOpeningDialog(
     }
 }
 
-private fun Plan3dOpeningKind.labelRes(): Int = when (this) {
+internal fun Plan3dOpeningKind.labelRes(): Int = when (this) {
     Plan3dOpeningKind.WINDOW -> R.string.plan3d_add_window
     Plan3dOpeningKind.DOOR -> R.string.plan3d_add_door
     Plan3dOpeningKind.OPENING -> R.string.plan3d_add_hole

@@ -385,6 +385,39 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         val current = _openPlan.value ?: return null
         val face = Plan3dGeometry.face(current, edgeId) ?: return null
         val opening = Plan3dGeometry.defaultOpening(face, kind, newId())
+        return addOpening(
+            edgeId = edgeId,
+            kind = kind,
+            box = Plan3dOpeningBox(
+                offsetMm = opening.offsetMm.toDoubleOrNull() ?: 0.0,
+                bottomMm = opening.bottomMm.toDoubleOrNull() ?: 0.0,
+                widthMm = opening.widthMm.toDoubleOrNull() ?: 0.0,
+                heightMm = opening.heightMm.toDoubleOrNull() ?: 0.0,
+            ),
+        )
+    }
+
+    /**
+     * Creates an opening drawn or placed with a gesture; returns its id, or `null` when the box is
+     * unusable. The canvas has already clamped and snapped the box, so an opening that does not fit
+     * its wall is stored and marked rather than silently dropped, like a typed one.
+     */
+    fun addOpening(
+        edgeId: String,
+        kind: Plan3dOpeningKind,
+        box: Plan3dOpeningBox,
+    ): String? {
+        val current = _openPlan.value ?: return null
+        if (!isUsable(box)) return null
+        val opening = Plan3dOpening(
+            id = newId(),
+            edgeId = edgeId,
+            kind = kind,
+            offsetMm = Plan3dGeometry.canonicalMillimeters(box.offsetMm),
+            bottomMm = Plan3dGeometry.canonicalMillimeters(box.bottomMm),
+            widthMm = Plan3dGeometry.canonicalMillimeters(box.widthMm),
+            heightMm = Plan3dGeometry.canonicalMillimeters(box.heightMm),
+        )
         commit(
             current.copy(
                 openings = current.openings + opening,
@@ -393,6 +426,38 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         )
         return opening.id
     }
+
+    /**
+     * Writes the rectangle reached by a gesture, as one undoable change.
+     *
+     * Kind, comment and the measured values stay. Unlike the card, the gesture cannot produce a
+     * non-positive size, so a rejected box means a programming error rather than user input.
+     */
+    fun updateOpeningGeometry(id: String, box: Plan3dOpeningBox): Boolean {
+        val current = _openPlan.value ?: return false
+        if (!isUsable(box)) return false
+        val existing = current.openings.firstOrNull { it.id == id } ?: return false
+        val updated = existing.copy(
+            offsetMm = Plan3dGeometry.canonicalMillimeters(box.offsetMm),
+            bottomMm = Plan3dGeometry.canonicalMillimeters(box.bottomMm),
+            widthMm = Plan3dGeometry.canonicalMillimeters(box.widthMm),
+            heightMm = Plan3dGeometry.canonicalMillimeters(box.heightMm),
+        )
+        if (updated == existing) return true
+        commit(
+            current.copy(
+                openings = current.openings.map { if (it.id == id) updated else it },
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    private fun isUsable(box: Plan3dOpeningBox): Boolean =
+        box.offsetMm.isFinite() && box.offsetMm >= 0.0 &&
+            box.bottomMm.isFinite() && box.bottomMm >= 0.0 &&
+            box.widthMm.isFinite() && box.widthMm > 0.0 &&
+            box.heightMm.isFinite() && box.heightMm > 0.0
 
     /**
      * Rewrites an opening from the four text fields.

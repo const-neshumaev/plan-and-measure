@@ -70,7 +70,8 @@ enum class Plan3dFaceKind { WALL, BOTTOM, TOP }
  * One drawable polygon of the model.
  *
  * A wall face is a rectangle; its [openings] are drawn as holes with an even-odd path. `edgeId`
- * is set only for walls, which are the only selectable faces.
+ * is set only for walls, which are the only selectable faces. [outline] is the boundary to stroke:
+ * for a wall it follows the openings that touch an edge, for other faces it is [points].
  */
 data class Plan3dSceneFace(
     val kind: Plan3dFaceKind,
@@ -79,6 +80,7 @@ data class Plan3dSceneFace(
     val openings: List<List<Vec3>>,
     val normal: Vec3,
     val center: Vec3,
+    val outline: List<List<Vec3>> = emptyList(),
     /** Wall plane data for picking, set for [Plan3dFaceKind.WALL]. */
     val wallStart: Vec3? = null,
     val wallDirection: Vec3? = null,
@@ -86,11 +88,12 @@ data class Plan3dSceneFace(
     val wallHeightUnits: Double = 0.0,
 )
 
-/** Projected face ready for a Canvas: the outer path and the holes to subtract. */
+/** Projected face ready for a Canvas: the outer path, the holes to subtract and the outline. */
 data class Plan3dProjectedFace(
     val face: Plan3dSceneFace,
     val outer: List<ScreenPoint>,
     val holes: List<List<ScreenPoint>>,
+    val outline: List<List<ScreenPoint>>,
     val depth: Double,
 )
 
@@ -151,21 +154,8 @@ object Plan3dProjection {
         height: Float,
     ): Plan3dProjector? {
         val bounds = bounds(document) ?: return null
+        val eye = cameraEye(bounds, viewport)
         val target = Vec3(bounds.centerX, bounds.centerY, bounds.heightUnits / 2.0)
-        val distance = bounds.radius * viewport.distanceFactor.coerceIn(
-            Plan3dViewport.MIN_DISTANCE,
-            Plan3dViewport.MAX_DISTANCE,
-        )
-        val yaw = Math.toRadians(viewport.yawDeg.toDouble())
-        val pitch = Math.toRadians(
-            viewport.pitchDeg.toDouble().coerceIn(-84.0, 84.0),
-        )
-        val horizontal = cos(pitch)
-        val eye = target + Vec3(
-            x = cos(yaw) * horizontal,
-            y = sin(yaw) * horizontal,
-            z = sin(pitch),
-        ) * distance
         val forward = (target - eye).normalized()
         val right = forward.cross(Vec3(0.0, 0.0, 1.0)).normalized()
         val up = right.cross(forward).normalized()
@@ -179,6 +169,44 @@ object Plan3dProjection {
             up = up,
             focal = focal,
         )
+    }
+
+    /** Camera position for [viewport]; the canvas size only affects the focal length. */
+    private fun cameraEye(bounds: Bounds, viewport: Plan3dViewport): Vec3 {
+        val target = Vec3(bounds.centerX, bounds.centerY, bounds.heightUnits / 2.0)
+        val distance = bounds.radius * viewport.distanceFactor.coerceIn(
+            Plan3dViewport.MIN_DISTANCE,
+            Plan3dViewport.MAX_DISTANCE,
+        )
+        val yaw = Math.toRadians(viewport.yawDeg.toDouble())
+        val pitch = Math.toRadians(
+            viewport.pitchDeg.toDouble().coerceIn(-84.0, 84.0),
+        )
+        val horizontal = cos(pitch)
+        return target + Vec3(
+            x = cos(yaw) * horizontal,
+            y = sin(yaw) * horizontal,
+            z = sin(pitch),
+        ) * distance
+    }
+
+    /**
+     * Whether the camera sees the wall from its outer side; `null` when the wall cannot be shown.
+     *
+     * The face editor mirrors its horizontal axis to this side, so the wall looks the same as in
+     * the 3D view and the offset arrow points the same way (ADR 0034).
+     */
+    fun isFaceSeenFromOutside(
+        document: Plan3dDocument,
+        edgeId: String,
+        viewport: Plan3dViewport,
+    ): Boolean? {
+        val bounds = bounds(document) ?: return null
+        val face = scene(document).firstOrNull {
+            it.kind == Plan3dFaceKind.WALL && it.edgeId == edgeId
+        } ?: return null
+        val eye = cameraEye(bounds, viewport)
+        return face.normal.dot(eye - face.center) > 0.0
     }
 
     /** Bounding box of the base in grid units and the extruded height in the same units. */
@@ -256,6 +284,14 @@ object Plan3dProjection {
                 openings = openings,
                 normal = normal,
                 center = center,
+                outline = Plan3dGeometry
+                    .wallOutline(face.lengthMm, face.heightMm, rects)
+                    .map { loop ->
+                        loop.map { point ->
+                            val base = start + direction * (point.x / millimetersPerUnit)
+                            Vec3(base.x, base.y, point.y / millimetersPerUnit)
+                        }
+                    },
                 wallStart = start,
                 wallDirection = direction,
                 wallLengthUnits = face.lengthUnits,
@@ -265,22 +301,26 @@ object Plan3dProjection {
         val horizontal = PlanMeasurements.loops(document.base).flatMap { loop ->
             val points = loop.points
             if (points.size < 3) return@flatMap emptyList()
+            val bottomPoints = points.map { Vec3(it.x, it.y, 0.0) }.asReversed()
+            val topPoints = points.map { Vec3(it.x, it.y, heightUnits) }
             listOf(
                 Plan3dSceneFace(
                     kind = Plan3dFaceKind.BOTTOM,
                     edgeId = null,
-                    points = points.map { Vec3(it.x, it.y, 0.0) }.asReversed(),
+                    points = bottomPoints,
                     openings = emptyList(),
                     normal = Vec3(0.0, 0.0, -1.0),
                     center = polygonCenter(points).copy(z = 0.0),
+                    outline = listOf(bottomPoints),
                 ),
                 Plan3dSceneFace(
                     kind = Plan3dFaceKind.TOP,
                     edgeId = null,
-                    points = points.map { Vec3(it.x, it.y, heightUnits) },
+                    points = topPoints,
                     openings = emptyList(),
                     normal = Vec3(0.0, 0.0, 1.0),
                     center = polygonCenter(points).copy(z = heightUnits),
+                    outline = listOf(topPoints),
                 ),
             )
         }
@@ -311,10 +351,14 @@ object Plan3dProjection {
             val holes = face.openings.mapNotNull { hole ->
                 hole.map { projector.project(it) ?: return@mapNotNull null }
             }
+            val outline = face.outline.mapNotNull { loop ->
+                loop.map { projector.project(it) ?: return@mapNotNull null }
+            }
             Plan3dProjectedFace(
                 face = face,
                 outer = outer,
                 holes = holes,
+                outline = outline,
                 depth = face.points.sumOf { (it - projector.eye).dot(projector.forward) } /
                     face.points.size,
             )

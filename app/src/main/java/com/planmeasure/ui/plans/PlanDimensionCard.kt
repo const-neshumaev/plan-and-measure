@@ -120,6 +120,12 @@ internal fun dimensionCardOffset(
  * [deviation] is how far the drawing is from the saved dimension, already formatted: it is set only
  * when the two disagree, because the fixed angles of a closed contour cannot hold every measurement
  * (ADR 0012, 0013).
+ *
+ * [titleRes] and [valueLabelRes] name the dimension and the value field; the plan uses them for a
+ * wall length, the 3D face uses them for its opening dimensions.
+ *
+ * [autoFocus] opens the keyboard on the first composition. It is on by default for a new dimension
+ * typed without a device, and can be turned on or off by a caller whose value always exists.
  */
 @Composable
 internal fun PlanDimensionCard(
@@ -134,6 +140,9 @@ internal fun PlanDimensionCard(
     onDelete: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    titleRes: Int = R.string.plan_dimension_title,
+    valueLabelRes: Int = R.string.plan_dimension_value,
+    autoFocus: Boolean = !connected && !hasSavedDimension,
 ) {
     val focusRequester = remember { FocusRequester() }
 
@@ -142,7 +151,7 @@ internal fun PlanDimensionCard(
         // would cover half of the sheet on every open, so the field takes focus only on a tap.
         // Without the device manual input is the only way, and a wall without a dimension is
         // usually measured right now. An existing value is more often looked at or corrected.
-        if (!connected && !hasSavedDimension) focusRequester.requestFocus()
+        if (autoFocus) focusRequester.requestFocus()
     }
 
     Surface(
@@ -159,7 +168,7 @@ internal fun PlanDimensionCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.plan_dimension_title),
+                    text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
@@ -183,7 +192,7 @@ internal fun PlanDimensionCard(
                 value = value,
                 unit = unit,
                 onValueChange = onValueChange,
-                label = stringResource(R.string.plan_dimension_value),
+                label = stringResource(valueLabelRes),
                 placeholder = stringResource(R.string.measurement_value_hint),
                 modifier = Modifier
                     .padding(end = 4.dp)
@@ -238,6 +247,9 @@ internal fun PlanDimensionCardOverlay(
     onDone: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
+    titleRes: Int = R.string.plan_dimension_title,
+    valueLabelRes: Int = R.string.plan_dimension_value,
+    autoFocus: Boolean = !connected && !hasSavedDimension,
 ) {
     val density = LocalDensity.current
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -266,6 +278,9 @@ internal fun PlanDimensionCardOverlay(
         onDone = onDone,
         onDelete = onDelete,
         onClose = onClose,
+        titleRes = titleRes,
+        valueLabelRes = valueLabelRes,
+        autoFocus = autoFocus,
         modifier = Modifier
             .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
             .onSizeChanged { cardSize = it },

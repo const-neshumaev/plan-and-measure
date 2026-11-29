@@ -559,13 +559,13 @@
     <string name="plan3d_add_hole">Проём</string>
     <string name="plan3d_opening_title">Проём</string>
     <string name="plan3d_opening_kind">Тип</string>
-    <string name="plan3d_opening_offset">От левого края</string>
+    <string name="plan3d_opening_offset">От начала стены</string>
     <string name="plan3d_opening_bottom">От пола</string>
     <string name="plan3d_opening_width">Ширина</string>
     <string name="plan3d_opening_height">Высота</string>
     <string name="plan3d_opening_comment">Комментарий</string>
     <string name="plan3d_opening_comment_hint">напр. окно во двор</string>
-    <string name="plan3d_opening_position">От края %1$s · от пола %2$s</string>
+    <string name="plan3d_opening_position">От начала %1$s · от пола %2$s</string>
     <string name="plan3d_opening_out_of_bounds">Проём не помещается на этой стене</string>
     <string name="plan3d_opening_invalid">Введите положительные ширину и высоту</string>
     <string name="plan3d_opening_delete">Удалить проём</string>
@@ -575,6 +575,11 @@
     <string name="plan3d_opening_no_openings">На этой стене нет проёмов</string>
     <string name="plan3d_opening_hint">Коснитесь проёма, чтобы изменить его</string>
     <string name="plan3d_add_opening_hint">Добавьте на стену окна и двери</string>
+    <string name="plan3d_add_mode_hint">Проведите по стене, чтобы нарисовать проём, или коснитесь, чтобы поставить размер по умолчанию</string>
+    <string name="plan3d_opening_gesture_hint">Перетащите проём, чтобы переместить; угол — изменить размер; тап по размеру — задать его</string>
+    <string name="plan3d_dimension_title">Размер проёма</string>
+    <string name="plan3d_opening_values">Значения</string>
+    <string name="plan3d_opening_overlap">Проёмы перекрываются</string>
     <string name="plan3d_calculations">Площади</string>
     <string name="plan3d_calculation_walls">Стены</string>
     <string name="plan3d_calculation_floor">Пол</string>

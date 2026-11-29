@@ -527,13 +527,13 @@
     <string name="plan3d_add_hole">Opening</string>
     <string name="plan3d_opening_title">Opening</string>
     <string name="plan3d_opening_kind">Type</string>
-    <string name="plan3d_opening_offset">From the left edge</string>
+    <string name="plan3d_opening_offset">From the start</string>
     <string name="plan3d_opening_bottom">From the floor</string>
     <string name="plan3d_opening_width">Width</string>
     <string name="plan3d_opening_height">Height</string>
     <string name="plan3d_opening_comment">Comment</string>
     <string name="plan3d_opening_comment_hint">e.g. window to the yard</string>
-    <string name="plan3d_opening_position">From edge %1$s · from floor %2$s</string>
+    <string name="plan3d_opening_position">From start %1$s · from floor %2$s</string>
     <string name="plan3d_opening_out_of_bounds">The opening does not fit this wall</string>
     <string name="plan3d_opening_invalid">Enter positive width and height</string>
     <string name="plan3d_opening_delete">Delete opening</string>
@@ -543,6 +543,11 @@
     <string name="plan3d_opening_no_openings">No openings on this wall</string>
     <string name="plan3d_opening_hint">Tap an opening to edit it</string>
     <string name="plan3d_add_opening_hint">Add windows and doors to this wall</string>
+    <string name="plan3d_add_mode_hint">Drag on the wall to draw an opening, or tap to place the default size</string>
+    <string name="plan3d_opening_gesture_hint">Drag the opening to move it; drag a corner to resize; tap a size to set it</string>
+    <string name="plan3d_dimension_title">Opening dimension</string>
+    <string name="plan3d_opening_values">Values</string>
+    <string name="plan3d_opening_overlap">Openings overlap</string>
     <string name="plan3d_calculations">Areas</string>
     <string name="plan3d_calculation_walls">Walls</string>
     <string name="plan3d_calculation_floor">Floor</string>

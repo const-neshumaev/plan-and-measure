@@ -36,6 +36,8 @@ internal data class Plan3dPalette(
     val outline: Color,
     val selectedOutline: Color,
     val opening: Color,
+    val offsetArrow: Color,
+    val offsetArrowHalo: Color,
 )
 
 @Composable
@@ -49,6 +51,8 @@ internal fun rememberPlan3dPalette(): Plan3dPalette {
         outline = colors.outline,
         selectedOutline = colors.primary,
         opening = colors.surface,
+        offsetArrow = colors.onPrimary,
+        offsetArrowHalo = colors.onSurface,
     )
 }
 
@@ -208,13 +212,60 @@ internal fun DrawScope.drawPlan3dFaces(
                 }
             }
         }
+        // Stroke the real boundary of the face: an opening touching an edge is a notch, so a
+        // door standing on the floor leaves no line under it. The small preview keeps its solid
+        // outer frame because it does not show the openings at all.
+        val outlineLoops = if (showOpeningHoles) projected.outline else listOf(projected.outer)
+        val outline = Path()
+        outlineLoops.forEach { loop ->
+            if (loop.size < 2) return@forEach
+            outline.moveTo(loop[0].x, loop[0].y)
+            for (index in 1 until loop.size) outline.lineTo(loop[index].x, loop[index].y)
+            outline.close()
+        }
         drawPath(
-            path = path,
+            path = outline,
             color = if (selected) palette.selectedOutline else palette.outline,
             style = Stroke(width = if (selected) 3.dp.toPx() else 1.2f.dp.toPx()),
         )
+        // The offset of an opening is measured from the start of the edge, which is invisible in
+        // 3D. A short arrow along the bottom of the selected wall shows where the count starts
+        // and which way it grows, so a wall seen from the inside is no longer confusing. It is
+        // drawn with the wall, so a nearer wall hides it together with the wall itself.
+        if (selected && showOpeningHoles && face.kind == Plan3dFaceKind.WALL) {
+            val start = projected.outer.getOrNull(0)
+            val end = projected.outer.getOrNull(1)
+            val top = projected.outer.getOrNull(3)
+            if (start != null && end != null && top != null) {
+                // Shift onto the wall face so the floor outline cannot paint over the arrow.
+                val up = Offset(top.x - start.x, top.y - start.y)
+                val upLength = up.getDistance()
+                val inset = if (upLength > 0f) up / upLength * 10.dp.toPx() else Offset.Zero
+                val arrowStart = Offset(start.x, start.y) + inset
+                val arrowEnd = Offset(
+                    start.x + (end.x - start.x) * OFFSET_ARROW_FRACTION,
+                    start.y + (end.y - start.y) * OFFSET_ARROW_FRACTION,
+                ) + inset
+                // The selected wall is filled with `primary`, but an opening on it is a light
+                // translucent panel. A halo in the opposite tone keeps the arrow readable on both.
+                drawPlan3dOffsetArrow(
+                    start = arrowStart,
+                    end = arrowEnd,
+                    color = palette.offsetArrowHalo,
+                    strokeWidth = 4.dp.toPx(),
+                )
+                drawPlan3dOffsetArrow(
+                    start = arrowStart,
+                    end = arrowEnd,
+                    color = palette.offsetArrow,
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+        }
     }
 }
+
+private const val OFFSET_ARROW_FRACTION = 0.35f
 
 private fun projectedPath(
     projected: Plan3dProjectedFace,

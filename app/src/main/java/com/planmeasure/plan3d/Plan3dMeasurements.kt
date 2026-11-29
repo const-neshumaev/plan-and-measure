@@ -22,6 +22,7 @@ object Plan3dMeasurements {
         val netAreaSquareMillimeters: Double,
         val openingCount: Int,
         val invalidOpeningIds: List<String>,
+        val overlapOpeningIds: List<String>,
         val mismatched: Boolean,
     )
 
@@ -63,7 +64,10 @@ object Plan3dMeasurements {
         val openingsArea = Plan3dGeometry.openingsArea(rects)
         val gross = face.lengthMm * face.heightMm
         val invalid = rects.filter { !it.isValid }.map { it.opening.id }
-        val mismatched = edgeId in PlanScale.mismatchedEdgeIds(document.base) || invalid.isNotEmpty()
+        val overlapping = Plan3dGeometry.overlappingOpeningIds(rects).toList()
+        val mismatched = edgeId in PlanScale.mismatchedEdgeIds(document.base) ||
+            invalid.isNotEmpty() ||
+            overlapping.isNotEmpty()
         return FaceMeasurement(
             edgeId = edgeId,
             lengthMm = face.lengthMm,
@@ -73,6 +77,7 @@ object Plan3dMeasurements {
             netAreaSquareMillimeters = if (subtractOpenings) gross - openingsArea else gross,
             openingCount = rects.size,
             invalidOpeningIds = invalid,
+            overlapOpeningIds = overlapping,
             mismatched = mismatched,
         )
     }
