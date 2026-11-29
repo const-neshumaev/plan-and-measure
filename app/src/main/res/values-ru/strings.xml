@@ -379,6 +379,12 @@
     <string name="export_plan_unscaled">Масштаб не задан</string>
 
     <string name="export_calculations">Расчёты</string>
+    <string name="export_openings">Проёмы</string>
+    <string name="export_wall">Стена</string>
+    <string name="export_width">Ширина</string>
+    <string name="export_height">Высота</string>
+    <string name="export_dimension_header">%1$s, %2$s</string>
+    <string name="export_opening_invalid">Не помещается на стене</string>
     <string name="export_survey_labels">Размеры</string>
     <string name="export_continued_title">%1$s (продолжение)</string>
     <string name="export_meta">%1$s · обновлено %2$s</string>
@@ -391,6 +397,7 @@
     <string name="export_result">Результат</string>
     <string name="export_kind_measurements">Список измерений</string>
     <string name="export_kind_plan">План</string>
+    <string name="export_kind_plan3d">3D-план</string>
     <string name="export_kind_survey">Съёмка</string>
     <string name="export_unavailable">Недоступно</string>
 
