@@ -61,7 +61,8 @@ class ProjectJsonTest {
               "createdAt": 1,
               "objects": [
                 {"kind": "MEASUREMENT_LIST", "refId": "list-1"},
-                {"kind": "PLAN", "refId": "plan-1", "folderId": "folder-1"}
+                {"kind": "PLAN", "refId": "plan-1", "folderId": "folder-1"},
+                {"kind": "PLAN_3D", "refId": "plan3d-1"}
               ]
             }
         """.trimIndent()
@@ -69,9 +70,14 @@ class ProjectJsonTest {
         val project = ProjectJson.decode(text)
 
         assertEquals(
-            listOf(ProjectObjectKind.MEASUREMENT_LIST, ProjectObjectKind.PLAN),
+            listOf(
+                ProjectObjectKind.MEASUREMENT_LIST,
+                ProjectObjectKind.PLAN,
+                ProjectObjectKind.PLAN_3D,
+            ),
             project.objects.map { it.kind },
         )
-        assertEquals("folder-1", project.objects.last().folderId)
+        assertEquals("folder-1", project.objects[1].folderId)
+        assertEquals(null, project.objects[2].folderId)
     }
 }

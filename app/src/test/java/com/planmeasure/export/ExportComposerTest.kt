@@ -59,6 +59,77 @@ class ExportComposerTest {
     }
 
     @Test
+    fun projectScopeIncludesPlan3dInItsOwnGroup() {
+        val project = ProjectDocument(
+            id = "project",
+            name = "Квартира",
+            createdAt = 1L,
+            objects = listOf(
+                ProjectObjectRef(ProjectObjectKind.SURVEY, "survey"),
+                ProjectObjectRef(ProjectObjectKind.PLAN_3D, "plan3d"),
+                ProjectObjectRef(ProjectObjectKind.PLAN, "plan"),
+            ),
+        )
+
+        val document = ExportComposer.compose(
+            scope = ExportScope.Project(project.id),
+            projects = listOf(project),
+            measurementLists = emptyList(),
+            plans = listOf(plan("plan", "План")),
+            plans3d = listOf(
+                Plan3dDocument(
+                    id = "plan3d",
+                    name = "Кухня 3D",
+                    createdAt = 1L,
+                    base = PlanDocument(id = "base", name = "Кухня", createdAt = 1L),
+                ),
+            ),
+            surveys = listOf(survey("survey", "Съёмка")),
+        )
+
+        assertNotNull(document)
+        val root = document!!.sections.single()
+        assertEquals(
+            listOf(ExportItemKind.PLAN, ExportItemKind.PLAN_3D, ExportItemKind.SURVEY),
+            root.groups.map { it.kind },
+        )
+        assertEquals(listOf("Кухня 3D"), root.groups[1].items.map { it.name })
+    }
+
+    @Test
+    fun plan3dObjectScopeCarriesProjectAndFolderPath() {
+        val project = ProjectDocument(
+            id = "project",
+            name = "Офис",
+            createdAt = 1L,
+            folders = listOf(ProjectFolder("hall", "Холл")),
+            objects = listOf(ProjectObjectRef(ProjectObjectKind.PLAN_3D, "plan3d", "hall")),
+        )
+
+        val document = ExportComposer.compose(
+            scope = ExportScope.Object(ProjectObjectKind.PLAN_3D, "plan3d"),
+            projects = listOf(project),
+            measurementLists = emptyList(),
+            plans = emptyList(),
+            plans3d = listOf(
+                Plan3dDocument(
+                    id = "plan3d",
+                    name = "Холл 3D",
+                    createdAt = 1L,
+                    base = PlanDocument(id = "base", name = "Холл", createdAt = 1L),
+                ),
+            ),
+            surveys = emptyList(),
+        )
+
+        assertNotNull(document)
+        assertEquals(ExportDocumentKind.OBJECT, document!!.kind)
+        assertEquals("Офис", document.projectName)
+        assertEquals(listOf("Холл"), document.folderPath)
+        assertEquals(ExportItemKind.PLAN_3D, document.items.single().kind)
+    }
+
+    @Test
     fun projectScopeGroupsOwnObjectsBeforeSubfolders() {
         val project = ProjectDocument(
             id = "project",

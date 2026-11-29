@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.planmeasure.R
 import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.projects.ProjectDocument
 import com.planmeasure.projects.ProjectObjectKey
@@ -68,6 +69,7 @@ fun ProjectsListScreen(
     viewModel: ProjectsViewModel,
     objectNames: Map<ProjectObjectKey, String>,
     plans: List<PlanDocument>,
+    plans3d: List<Plan3dDocument>,
     surveys: List<SurveyDocument>,
     measurementsViewModel: MeasurementsViewModel,
     onBack: () -> Unit,
@@ -79,6 +81,7 @@ fun ProjectsListScreen(
     val exportScope = rememberProjectExporter(
         projects = projects,
         plans = plans,
+        plans3d = plans3d,
         surveys = surveys,
         measurementsViewModel = measurementsViewModel,
         onMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },

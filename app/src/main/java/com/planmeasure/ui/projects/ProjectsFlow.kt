@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.planmeasure.LabViewModel
 import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.plan3d.Plan3dViewModel
 import com.planmeasure.plans.PlansViewModel
 import com.planmeasure.projects.ProjectObjectKey
 import com.planmeasure.projects.ProjectObjectKind
@@ -20,6 +21,7 @@ import com.planmeasure.survey.SurveyDocument
 import com.planmeasure.survey.SurveyToPlan
 import com.planmeasure.survey.SurveyViewModel
 import com.planmeasure.ui.measurements.MeasurementListScreen
+import com.planmeasure.ui.plan3d.Plan3dEditorScreen
 import com.planmeasure.ui.plans.PlanEditorScreen
 import com.planmeasure.ui.survey.SurveyEditorScreen
 
@@ -27,7 +29,7 @@ import com.planmeasure.ui.survey.SurveyEditorScreen
  * Navigation inside the Projects section: saved projects, the project tree, and an object opened
  * from that tree.
  *
- * The list and plan editors are the same screens as in their own sections. Opening an object from
+ * The list, plan, 3D plan and survey editors are the same screens as in their own sections. Opening an object from
  * a project keeps the project in the ViewModel, so back returns to the tree instead of the flat
  * list.
  */
@@ -43,25 +45,31 @@ fun ProjectsFlow(
     viewModel: ProjectsViewModel = viewModel(),
     measurementsViewModel: MeasurementsViewModel = viewModel(),
     plansViewModel: PlansViewModel = viewModel(),
+    plan3dViewModel: Plan3dViewModel = viewModel(),
     surveysViewModel: SurveyViewModel = viewModel(),
 ) {
     val projects by viewModel.projects.collectAsState()
     val openProject by viewModel.openProject.collectAsState()
     val measurementLists by measurementsViewModel.lists.collectAsState()
     val plans by plansViewModel.plans.collectAsState()
+    val plans3d by plan3dViewModel.plans.collectAsState()
     val surveys by surveysViewModel.surveys.collectAsState()
     val openList by measurementsViewModel.openList.collectAsState()
     val openPlan by plansViewModel.openPlan.collectAsState()
+    val openPlan3d by plan3dViewModel.openPlan.collectAsState()
     val openSurvey by surveysViewModel.openSurvey.collectAsState()
     val objectKey by viewModel.openObject.collectAsState()
 
-    val objectNames = remember(measurementLists, plans, surveys) {
+    val objectNames = remember(measurementLists, plans, plans3d, surveys) {
         buildMap {
             measurementLists.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.MEASUREMENT_LIST, it.id), it.name)
             }
             plans.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.PLAN, it.id), it.name)
+            }
+            plans3d.forEach {
+                put(ProjectObjectKey(ProjectObjectKind.PLAN_3D, it.id), it.name)
             }
             surveys.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.SURVEY, it.id), it.name)
@@ -73,6 +81,7 @@ fun ProjectsFlow(
         viewModel.closeObject()
         measurementsViewModel.close()
         plansViewModel.close()
+        plan3dViewModel.close()
         surveysViewModel.close()
     }
 
@@ -81,19 +90,29 @@ fun ProjectsFlow(
         when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> {
                 plansViewModel.close()
+                plan3dViewModel.close()
                 surveysViewModel.close()
                 measurementsViewModel.open(ref.refId)
             }
 
             ProjectObjectKind.PLAN -> {
                 measurementsViewModel.close()
+                plan3dViewModel.close()
                 surveysViewModel.close()
                 plansViewModel.open(ref.refId)
+            }
+
+            ProjectObjectKind.PLAN_3D -> {
+                measurementsViewModel.close()
+                plansViewModel.close()
+                surveysViewModel.close()
+                plan3dViewModel.open(ref.refId)
             }
 
             ProjectObjectKind.SURVEY -> {
                 measurementsViewModel.close()
                 plansViewModel.close()
+                plan3dViewModel.close()
                 surveysViewModel.open(ref.refId)
             }
         }
@@ -111,6 +130,11 @@ fun ProjectsFlow(
             viewModel.removeReferenceEverywhere(ProjectObjectKind.PLAN, id)
         }
     }
+    val deletePlan3d: (String) -> Unit = { id ->
+        plan3dViewModel.deletePlan(id) {
+            viewModel.removeReferenceEverywhere(ProjectObjectKind.PLAN_3D, id)
+        }
+    }
     val deleteSurvey: (String) -> Unit = { id ->
         surveysViewModel.deleteSurvey(id) {
             viewModel.removeReferenceEverywhere(ProjectObjectKind.SURVEY, id)
@@ -120,6 +144,7 @@ fun ProjectsFlow(
         when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> deleteList(ref.refId)
             ProjectObjectKind.PLAN -> deletePlan(ref.refId)
+            ProjectObjectKind.PLAN_3D -> deletePlan3d(ref.refId)
             ProjectObjectKind.SURVEY -> deleteSurvey(ref.refId)
         }
     }
@@ -129,6 +154,7 @@ fun ProjectsFlow(
     val project = openProject
     val list = openList
     val plan = openPlan
+    val plan3d = openPlan3d
     val survey = openSurvey
     val currentObject = objectKey
 
@@ -185,6 +211,22 @@ fun ProjectsFlow(
         }
 
         currentObject != null &&
+            currentObject.kind == ProjectObjectKind.PLAN_3D &&
+            plan3d != null &&
+            plan3d.id == currentObject.refId -> {
+            Plan3dEditorScreen(
+                plan = plan3d,
+                viewModel = plan3dViewModel,
+                labViewModel = labViewModel,
+                showHints = showHints,
+                showMagnifier = showMagnifier,
+                onOpenConnect = onOpenConnect,
+                onDeletePlan = deletePlan3d,
+                onBack = ::closeObject,
+            )
+        }
+
+        currentObject != null &&
             currentObject.kind == ProjectObjectKind.SURVEY &&
             survey != null &&
             survey.id == currentObject.refId -> {
@@ -207,12 +249,14 @@ fun ProjectsFlow(
                 projects = projects,
                 measurementLists = measurementLists,
                 plans = plans,
+                plans3d = plans3d,
                 surveys = surveys,
                 treeStyle = treeStyle,
                 treePreview = treePreview,
                 viewModel = viewModel,
                 measurementsViewModel = measurementsViewModel,
                 plansViewModel = plansViewModel,
+                plan3dViewModel = plan3dViewModel,
                 surveysViewModel = surveysViewModel,
                 onDeleteObject = deleteObject,
                 onConvertSurvey = convertSurvey,
@@ -229,6 +273,7 @@ fun ProjectsFlow(
                 viewModel = viewModel,
                 objectNames = objectNames,
                 plans = plans,
+                plans3d = plans3d,
                 surveys = surveys,
                 measurementsViewModel = measurementsViewModel,
                 onBack = onExit,

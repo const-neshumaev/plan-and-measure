@@ -12,9 +12,8 @@ enum class ExportDocumentKind { PROJECT, FOLDER, OBJECT }
 /**
  * Kind of a source object in an export.
  *
- * Export kinds are wider than [ProjectObjectKind] while 3D plans are not project objects yet: a
- * project reference is mapped by [toExportItemKind], and a standalone 3D plan is exported through
- * [ExportScope.Plan3d] (ADR 0038).
+ * Every [ProjectObjectKind] maps to one export kind through [toExportItemKind]. A standalone 3D
+ * plan can still be exported through [ExportScope.Plan3d] without a project (ADR 0038).
  */
 enum class ExportItemKind {
     MEASUREMENT_LIST,
@@ -27,6 +26,7 @@ enum class ExportItemKind {
 fun ProjectObjectKind.toExportItemKind(): ExportItemKind = when (this) {
     ProjectObjectKind.MEASUREMENT_LIST -> ExportItemKind.MEASUREMENT_LIST
     ProjectObjectKind.PLAN -> ExportItemKind.PLAN
+    ProjectObjectKind.PLAN_3D -> ExportItemKind.PLAN_3D
     ProjectObjectKind.SURVEY -> ExportItemKind.SURVEY
 }
 

@@ -82,6 +82,8 @@ import com.planmeasure.R
 import com.planmeasure.export.ExportScope
 import com.planmeasure.measurements.MeasurementListSummary
 import com.planmeasure.measurements.MeasurementsViewModel
+import com.planmeasure.plan3d.Plan3dDocument
+import com.planmeasure.plan3d.Plan3dViewModel
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.plans.PlansViewModel
 import com.planmeasure.projects.ProjectDocument
@@ -100,6 +102,8 @@ import com.planmeasure.ui.components.EmptyState
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.defaultNameTimestamp
 import com.planmeasure.ui.export.rememberProjectExporter
+import com.planmeasure.ui.plan3d.Plan3dCreateDialog
+import com.planmeasure.ui.plan3d.Plan3dThumbnail
 import com.planmeasure.ui.plans.PlanThumbnail
 import com.planmeasure.ui.survey.SurveyThumbnail
 import kotlin.math.roundToInt
@@ -113,12 +117,14 @@ fun ProjectTreeScreen(
     projects: List<ProjectDocument>,
     measurementLists: List<MeasurementListSummary>,
     plans: List<PlanDocument>,
+    plans3d: List<Plan3dDocument>,
     surveys: List<SurveyDocument>,
     treeStyle: ProjectTreeStyle,
     treePreview: ProjectTreePreview,
     viewModel: ProjectsViewModel,
     measurementsViewModel: MeasurementsViewModel,
     plansViewModel: PlansViewModel,
+    plan3dViewModel: Plan3dViewModel,
     surveysViewModel: SurveyViewModel,
     onDeleteObject: (ProjectObjectRef) -> Unit,
     onConvertSurvey: (SurveyDocument, String) -> Unit,
@@ -131,6 +137,7 @@ fun ProjectTreeScreen(
     val defaultFolderName = stringResource(R.string.project_folder_default_name, defaultTimestamp)
     val defaultListName = stringResource(R.string.measurement_list_default_name, defaultTimestamp)
     val defaultPlanName = stringResource(R.string.plan_default_name, defaultTimestamp)
+    val defaultPlan3dName = stringResource(R.string.plan3d_default_name, defaultTimestamp)
     val defaultSurveyName = stringResource(R.string.survey_default_name, defaultTimestamp)
     val thumbnailSize = when (treePreview) {
         ProjectTreePreview.Small -> TreeThumbnailSmall
@@ -172,14 +179,18 @@ fun ProjectTreeScreen(
 
     val measurementById = remember(measurementLists) { measurementLists.associateBy { it.id } }
     val planById = remember(plans) { plans.associateBy { it.id } }
+    val plan3dById = remember(plans3d) { plans3d.associateBy { it.id } }
     val surveyById = remember(surveys) { surveys.associateBy { it.id } }
-    val objectNames = remember(measurementLists, plans, surveys) {
+    val objectNames = remember(measurementLists, plans, plans3d, surveys) {
         buildMap {
             measurementLists.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.MEASUREMENT_LIST, it.id), it.name)
             }
             plans.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.PLAN, it.id), it.name)
+            }
+            plans3d.forEach {
+                put(ProjectObjectKey(ProjectObjectKind.PLAN_3D, it.id), it.name)
             }
             surveys.forEach {
                 put(ProjectObjectKey(ProjectObjectKind.SURVEY, it.id), it.name)
@@ -201,6 +212,9 @@ fun ProjectTreeScreen(
                 ProjectObjectKind.PLAN ->
                     plansViewModel.hasDocument(key.refId)
 
+                ProjectObjectKind.PLAN_3D ->
+                    plan3dViewModel.hasDocument(key.refId)
+
                 ProjectObjectKind.SURVEY ->
                     surveysViewModel.hasDocument(key.refId)
             }
@@ -212,6 +226,7 @@ fun ProjectTreeScreen(
     val exportScope = rememberProjectExporter(
         projects = projects,
         plans = plans,
+        plans3d = plans3d,
         surveys = surveys,
         measurementsViewModel = measurementsViewModel,
         onMessage = { message -> dragScope.launch { snackbarHostState.showSnackbar(message) } },
@@ -526,6 +541,19 @@ fun ProjectTreeScreen(
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text(stringResource(R.string.project_add_plan3d_title)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_section_plan3d),
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            fabMenuOpen = false
+                            openAddObject(null, ProjectObjectKind.PLAN_3D)
+                        },
+                    )
+                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.project_add_survey_title)) },
                         leadingIcon = {
                             Icon(
@@ -664,6 +692,9 @@ fun ProjectTreeScreen(
                                 onAddPlan = {
                                     openAddObject(entry.folder.id, ProjectObjectKind.PLAN)
                                 },
+                                onAddPlan3d = {
+                                    openAddObject(entry.folder.id, ProjectObjectKind.PLAN_3D)
+                                },
                                 onAddSurvey = {
                                     openAddObject(entry.folder.id, ProjectObjectKind.SURVEY)
                                 },
@@ -705,6 +736,21 @@ fun ProjectTreeScreen(
                                         }
                                     }
 
+                                    ProjectObjectKind.PLAN_3D -> {
+                                        val plan = plan3dById[ref.refId]
+                                        when {
+                                            plan == null -> ""
+                                            !plan.isRaised ->
+                                                stringResource(R.string.plan3d_not_raised)
+
+                                            else -> pluralStringResource(
+                                                R.plurals.plan3d_walls_count,
+                                                plan.base.edgeCount,
+                                                plan.base.edgeCount,
+                                            )
+                                        }
+                                    }
+
                                     ProjectObjectKind.SURVEY -> {
                                         val survey = surveyById[ref.refId]
                                         if (survey == null) {
@@ -723,6 +769,7 @@ fun ProjectTreeScreen(
                                     name = name,
                                     meta = meta,
                                     plan = planById[ref.refId],
+                                    plan3d = plan3dById[ref.refId],
                                     survey = surveyById[ref.refId],
                                     surveyViewModel = surveysViewModel,
                                     thumbnailSize = thumbnailSize,
@@ -883,11 +930,13 @@ fun ProjectTreeScreen(
         val titleRes = when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_delete_title
             ProjectObjectKind.PLAN -> R.string.plan_delete_title
+            ProjectObjectKind.PLAN_3D -> R.string.plan3d_delete_title
             ProjectObjectKind.SURVEY -> R.string.survey_delete_title
         }
         val textRes = when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_delete_text
             ProjectObjectKind.PLAN -> R.string.plan_delete_text
+            ProjectObjectKind.PLAN_3D -> R.string.plan3d_delete_text
             ProjectObjectKind.SURVEY -> R.string.survey_delete_text
         }
         AlertDialog(
@@ -916,16 +965,19 @@ fun ProjectTreeScreen(
         val titleRes = when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_rename_title
             ProjectObjectKind.PLAN -> R.string.plan_rename_title
+            ProjectObjectKind.PLAN_3D -> R.string.plan3d_rename_title
             ProjectObjectKind.SURVEY -> R.string.survey_rename_title
         }
         val nameRes = when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name
             ProjectObjectKind.PLAN -> R.string.plan_name
+            ProjectObjectKind.PLAN_3D -> R.string.plan3d_name
             ProjectObjectKind.SURVEY -> R.string.survey_name
         }
         val hintRes = when (ref.kind) {
             ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name_hint
             ProjectObjectKind.PLAN -> R.string.plan_name_hint
+            ProjectObjectKind.PLAN_3D -> R.string.plan3d_name_hint
             ProjectObjectKind.SURVEY -> R.string.survey_name_hint
         }
         ListNameDialog(
@@ -941,6 +993,7 @@ fun ProjectTreeScreen(
                         measurementsViewModel.renameList(ref.refId, name)
 
                     ProjectObjectKind.PLAN -> plansViewModel.renamePlan(ref.refId, name)
+                    ProjectObjectKind.PLAN_3D -> plan3dViewModel.renamePlan(ref.refId, name)
                     ProjectObjectKind.SURVEY -> surveysViewModel.renameSurvey(ref.refId, name)
                 }
             },
@@ -1169,6 +1222,24 @@ fun ProjectTreeScreen(
                 }
                 .sortedBy { it.name.lowercase() }
 
+            ProjectObjectKind.PLAN_3D -> plans3d
+                .filterNot { plan ->
+                    ProjectTree.containsObject(
+                        project,
+                        ProjectObjectKey(ProjectObjectKind.PLAN_3D, plan.id),
+                    )
+                }
+                .map { plan ->
+                    val key = ProjectObjectKey(ProjectObjectKind.PLAN_3D, plan.id)
+                    AvailableObject(
+                        key = key,
+                        name = plan.name,
+                        count = plan.base.edgeCount,
+                        projectName = ProjectTree.projectNameOf(projects, key),
+                    )
+                }
+                .sortedBy { it.name.lowercase() }
+
             ProjectObjectKind.SURVEY -> surveys
                 .filterNot { survey ->
                     ProjectTree.containsObject(
@@ -1210,64 +1281,99 @@ fun ProjectTreeScreen(
         runCatching { ProjectObjectKind.valueOf(value) }.getOrNull()
     }
     if (createKind != null) {
-        val titleRes = when (createKind) {
-            ProjectObjectKind.MEASUREMENT_LIST -> R.string.project_create_new_list
-            ProjectObjectKind.PLAN -> R.string.project_create_new_plan
-            ProjectObjectKind.SURVEY -> R.string.project_create_new_survey
-        }
-        val nameRes = when (createKind) {
-            ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name
-            ProjectObjectKind.PLAN -> R.string.plan_name
-            ProjectObjectKind.SURVEY -> R.string.survey_name
-        }
-        val hintRes = when (createKind) {
-            ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name_hint
-            ProjectObjectKind.PLAN -> R.string.plan_name_hint
-            ProjectObjectKind.SURVEY -> R.string.survey_name_hint
-        }
-        val initialName = when (createKind) {
-            ProjectObjectKind.MEASUREMENT_LIST -> defaultListName
-            ProjectObjectKind.PLAN -> defaultPlanName
-            ProjectObjectKind.SURVEY -> defaultSurveyName
-        }
-        ListNameDialog(
-            title = stringResource(titleRes),
-            labelRes = nameRes,
-            hintRes = hintRes,
-            initialName = initialName,
-            confirmLabel = stringResource(R.string.action_create),
-            onConfirm = { name ->
-                val folderId = createObjectFolderId
-                createObjectKind = null
-                expand(folderId)
-                // A new document is opened right away; attaching to the project finishes in the
-                // background and the tree is still there when the user comes back.
-                val onCreated: (String) -> Unit = { id ->
-                    viewModel.attachObject(createKind, id, folderId)
-                    onOpenObject(ProjectObjectRef(createKind, id, folderId))
-                }
-                when (createKind) {
-                    ProjectObjectKind.MEASUREMENT_LIST -> measurementsViewModel.createList(
+        if (createKind == ProjectObjectKind.PLAN_3D) {
+            // A 3D plan can start from scratch or copy a plain plan, exactly as in its own section.
+            Plan3dCreateDialog(
+                title = stringResource(R.string.plan3d_create_title),
+                initialName = defaultPlan3dName,
+                sourcePlans = plans,
+                onConfirm = { name, source ->
+                    val folderId = createObjectFolderId
+                    createObjectKind = null
+                    expand(folderId)
+                    val onCreated: (String) -> Unit = { id ->
+                        viewModel.attachObject(createKind, id, folderId)
+                        onOpenObject(ProjectObjectRef(createKind, id, folderId))
+                    }
+                    plan3dViewModel.create(
                         name = name,
+                        source = source,
                         open = false,
                         onCreated = onCreated,
                     )
+                },
+                onDismiss = { createObjectKind = null },
+            )
+        } else {
+            val titleRes = when (createKind) {
+                ProjectObjectKind.MEASUREMENT_LIST -> R.string.project_create_new_list
+                ProjectObjectKind.PLAN -> R.string.project_create_new_plan
+                ProjectObjectKind.PLAN_3D -> R.string.project_create_new_plan3d
+                ProjectObjectKind.SURVEY -> R.string.project_create_new_survey
+            }
+            val nameRes = when (createKind) {
+                ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name
+                ProjectObjectKind.PLAN -> R.string.plan_name
+                ProjectObjectKind.PLAN_3D -> R.string.plan3d_name
+                ProjectObjectKind.SURVEY -> R.string.survey_name
+            }
+            val hintRes = when (createKind) {
+                ProjectObjectKind.MEASUREMENT_LIST -> R.string.measurement_list_name_hint
+                ProjectObjectKind.PLAN -> R.string.plan_name_hint
+                ProjectObjectKind.PLAN_3D -> R.string.plan3d_name_hint
+                ProjectObjectKind.SURVEY -> R.string.survey_name_hint
+            }
+            val initialName = when (createKind) {
+                ProjectObjectKind.MEASUREMENT_LIST -> defaultListName
+                ProjectObjectKind.PLAN -> defaultPlanName
+                ProjectObjectKind.PLAN_3D -> defaultPlan3dName
+                ProjectObjectKind.SURVEY -> defaultSurveyName
+            }
+            ListNameDialog(
+                title = stringResource(titleRes),
+                labelRes = nameRes,
+                hintRes = hintRes,
+                initialName = initialName,
+                confirmLabel = stringResource(R.string.action_create),
+                onConfirm = { name ->
+                    val folderId = createObjectFolderId
+                    createObjectKind = null
+                    expand(folderId)
+                    // A new document is opened right away; attaching to the project finishes in the
+                    // background and the tree is still there when the user comes back.
+                    val onCreated: (String) -> Unit = { id ->
+                        viewModel.attachObject(createKind, id, folderId)
+                        onOpenObject(ProjectObjectRef(createKind, id, folderId))
+                    }
+                    when (createKind) {
+                        ProjectObjectKind.MEASUREMENT_LIST -> measurementsViewModel.createList(
+                            name = name,
+                            open = false,
+                            onCreated = onCreated,
+                        )
 
-                    ProjectObjectKind.PLAN -> plansViewModel.createPlan(
-                        name = name,
-                        open = false,
-                        onCreated = onCreated,
-                    )
+                        ProjectObjectKind.PLAN -> plansViewModel.createPlan(
+                            name = name,
+                            open = false,
+                            onCreated = onCreated,
+                        )
 
-                    ProjectObjectKind.SURVEY -> surveysViewModel.createSurvey(
-                        name = name,
-                        open = false,
-                        onCreated = onCreated,
-                    )
-                }
-            },
-            onDismiss = { createObjectKind = null },
-        )
+                        ProjectObjectKind.PLAN_3D -> plan3dViewModel.create(
+                            name = name,
+                            open = false,
+                            onCreated = onCreated,
+                        )
+
+                        ProjectObjectKind.SURVEY -> surveysViewModel.createSurvey(
+                            name = name,
+                            open = false,
+                            onCreated = onCreated,
+                        )
+                    }
+                },
+                onDismiss = { createObjectKind = null },
+            )
+        }
     }
 }
 
@@ -1285,6 +1391,7 @@ private fun FolderRow(
     onAddFolder: () -> Unit,
     onAddList: () -> Unit,
     onAddPlan: () -> Unit,
+    onAddPlan3d: () -> Unit,
     onAddSurvey: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
@@ -1355,6 +1462,7 @@ private fun FolderRow(
                     onAddFolder = onAddFolder,
                     onAddList = onAddList,
                     onAddPlan = onAddPlan,
+                    onAddPlan3d = onAddPlan3d,
                     onAddSurvey = onAddSurvey,
                     onExport = onExport,
                     onRename = onRename,
@@ -1373,6 +1481,7 @@ private fun FolderMenuButton(
     onAddFolder: () -> Unit,
     onAddList: () -> Unit,
     onAddPlan: () -> Unit,
+    onAddPlan3d: () -> Unit,
     onAddSurvey: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
@@ -1425,6 +1534,14 @@ private fun FolderMenuButton(
                 },
             )
             ProjectMenuItem(
+                icon = R.drawable.ic_section_plan3d,
+                labelRes = R.string.project_add_plan3d_here,
+                onClick = {
+                    menuOpen = false
+                    onAddPlan3d()
+                },
+            )
+            ProjectMenuItem(
                 icon = R.drawable.ic_section_capture,
                 labelRes = R.string.project_add_survey_here,
                 onClick = {
@@ -1474,6 +1591,7 @@ private fun ObjectRow(
     name: String,
     meta: String,
     plan: PlanDocument?,
+    plan3d: Plan3dDocument?,
     survey: SurveyDocument?,
     surveyViewModel: SurveyViewModel,
     thumbnailSize: Dp,
@@ -1496,6 +1614,7 @@ private fun ObjectRow(
     val icon = when (ref.kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.drawable.ic_section_measurements
         ProjectObjectKind.PLAN -> R.drawable.ic_section_plans
+        ProjectObjectKind.PLAN_3D -> R.drawable.ic_section_plan3d
         ProjectObjectKind.SURVEY -> R.drawable.ic_section_capture
     }
     val nested = style == ProjectTreeStyle.Nested
@@ -1551,13 +1670,27 @@ private fun ObjectRow(
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // Only plans and surveys have a preview; the slot stays empty for lists and
-                    // for surveys without a photo, so all rows keep the same name offset.
+                    // Plans and raised 3D plans show their drawing or model; a survey shows its photo.
+                    // Other slots stay empty, so all rows keep the same name offset.
                     Box(modifier = Modifier.size(thumbnailSize)) {
                         when (ref.kind) {
                             ProjectObjectKind.MEASUREMENT_LIST -> Unit
                             ProjectObjectKind.PLAN -> plan?.let {
                                 PlanThumbnail(plan = it, modifier = Modifier.matchParentSize())
+                            }
+
+                            ProjectObjectKind.PLAN_3D -> plan3d?.let {
+                                if (it.isRaised) {
+                                    Plan3dThumbnail(
+                                        document = it,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                } else {
+                                    PlanThumbnail(
+                                        plan = it.base,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                             }
 
                             ProjectObjectKind.SURVEY -> {
@@ -1769,11 +1902,12 @@ private fun iconFor(entry: ProjectTree.Entry): Int = when (entry) {
     is ProjectTree.Entry.ObjectEntry -> when (entry.ref.kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.drawable.ic_section_measurements
         ProjectObjectKind.PLAN -> R.drawable.ic_section_plans
+        ProjectObjectKind.PLAN_3D -> R.drawable.ic_section_plan3d
         ProjectObjectKind.SURVEY -> R.drawable.ic_section_capture
     }
 }
 
-/** Side of the small and large plan/survey previews on a tree row; other rows keep the slot empty. */
+/** Side of the small and large plan, 3D plan and survey previews on a tree row. */
 private val TreeThumbnailSmall = 24.dp
 private val TreeThumbnailLarge = 48.dp
 
@@ -1890,21 +2024,25 @@ private fun AddObjectDialog(
     val titleRes = when (kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.string.project_add_list_title
         ProjectObjectKind.PLAN -> R.string.project_add_plan_title
+        ProjectObjectKind.PLAN_3D -> R.string.project_add_plan3d_title
         ProjectObjectKind.SURVEY -> R.string.project_add_survey_title
     }
     val createRes = when (kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.string.project_create_new_list
         ProjectObjectKind.PLAN -> R.string.project_create_new_plan
+        ProjectObjectKind.PLAN_3D -> R.string.project_create_new_plan3d
         ProjectObjectKind.SURVEY -> R.string.project_create_new_survey
     }
     val emptyRes = when (kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.string.project_no_lists
         ProjectObjectKind.PLAN -> R.string.project_no_plans
+        ProjectObjectKind.PLAN_3D -> R.string.project_no_plans3d
         ProjectObjectKind.SURVEY -> R.string.project_no_surveys
     }
     val countPlural = when (kind) {
         ProjectObjectKind.MEASUREMENT_LIST -> R.plurals.measurements_count
         ProjectObjectKind.PLAN -> R.plurals.plan_edges_count
+        ProjectObjectKind.PLAN_3D -> R.plurals.plan3d_walls_count
         ProjectObjectKind.SURVEY -> R.plurals.survey_segments_count
     }
     AlertDialog(

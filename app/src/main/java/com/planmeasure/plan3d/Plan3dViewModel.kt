@@ -166,7 +166,7 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Deletes the document; [onDeleted] lets the caller clean project references in the future. */
+    /** Deletes the document; [onDeleted] lets the caller clean project references (ADR 0017). */
     fun deletePlan(id: String, onDeleted: () -> Unit = {}) {
         if (_openPlan.value?.id == id) close()
         viewModelScope.launch {

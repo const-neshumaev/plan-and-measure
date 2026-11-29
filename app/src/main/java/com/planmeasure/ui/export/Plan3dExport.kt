@@ -15,8 +15,9 @@ import kotlinx.coroutines.launch
 /**
  * Builds a PDF export for one saved 3D plan and hands it to the "Save as" dialog.
  *
- * A 3D plan is not a project object yet, so its scope has no project or folder context. The sheet
- * content is decided by [ExportComposer] and [com.planmeasure.export.PdfExportRenderer] (ADR 0038).
+ * This standalone scope has no project or folder context; a 3D plan inside a project is exported
+ * through the project exporter instead. The sheet content is decided by [ExportComposer] and
+ * [com.planmeasure.export.PdfExportRenderer] (ADR 0038).
  */
 @Composable
 fun rememberPlan3dExporter(onMessage: (String) -> Unit): (Plan3dDocument) -> Unit {

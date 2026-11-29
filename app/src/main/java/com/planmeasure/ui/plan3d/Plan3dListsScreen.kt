@@ -70,11 +70,13 @@ import kotlinx.coroutines.launch
 fun Plan3dListsScreen(
     viewModel: Plan3dViewModel,
     sourcePlans: List<PlanDocument>,
+    projectObjectIds: Set<String>,
     onDeletePlan: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val plans by viewModel.plans.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val visiblePlans = plans.filter { it.id !in projectObjectIds }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val exportPlan = rememberPlan3dExporter { message ->
@@ -130,7 +132,7 @@ fun Plan3dListsScreen(
                 CircularProgressIndicator()
             }
 
-            plans.isEmpty() -> Box(
+            visiblePlans.isEmpty() -> Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -156,7 +158,7 @@ fun Plan3dListsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(plans, key = { it.id }) { plan ->
+                items(visiblePlans, key = { it.id }) { plan ->
                     Plan3dRow(
                         plan = plan,
                         locale = locale,
@@ -370,7 +372,7 @@ private fun Plan3dRow(
 
 /** Name of a new 3D plan and the base it starts from: an empty sheet or a copy of a saved plan. */
 @Composable
-private fun Plan3dCreateDialog(
+internal fun Plan3dCreateDialog(
     title: String,
     initialName: String,
     sourcePlans: List<PlanDocument>,
