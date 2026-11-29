@@ -217,6 +217,71 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
         commit(updated.copy(updatedAt = System.currentTimeMillis()))
     }
 
+    /** Aligns [edgeId] to [axis] as one undoable change; see [PlanEditing.alignEdge]. */
+    fun alignEdge(edgeId: String, axis: PlanAxis) {
+        val current = _openPlan.value ?: return
+        val updated = PlanEditing.alignEdge(current, edgeId, axis)
+        if (updated === current) return
+        commit(updated.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    /**
+     * Makes the whole sketch rectilinear as one undoable change, see [PlanRectify].
+     *
+     * Returns the reason when the result would collapse a wall or overlap two walls, so the screen
+     * can explain why nothing changed. Returns `null` when the sketch was aligned or was already
+     * orthogonal.
+     */
+    fun rectifySketch(): RectifyProblem? = when (val current = _openPlan.value) {
+        null -> null
+        else -> when (val result = PlanRectify.rectify(current)) {
+            RectifyResult.Unchanged -> null
+            is RectifyResult.Failed -> result.problem
+            is RectifyResult.Changed -> {
+                commit(result.document.copy(updatedAt = System.currentTimeMillis()))
+                null
+            }
+        }
+    }
+
+    /**
+     * Re-applies every stored dimension as one undoable change, see [PlanScale.fitToDimensions].
+     *
+     * An unscaled plan converted from a survey gets its scale from the oldest dimension, because
+     * asking to fit is an explicit request to use the labels. Dimensions the angles cannot hold
+     * stay marked; the message explains why the result may still show `≈`.
+     */
+    fun fitToDimensions() {
+        val current = _openPlan.value ?: return
+        applyFit(current, PlanScale.fitToDimensions(current))
+    }
+
+    /**
+     * Aligns the sketch to the axes and then fits it to the dimensions as one undoable change.
+     *
+     * Returns the reason when the alignment is refused, in which case the fit is not applied. The
+     * screen asks this after the user chooses to align before fitting; doing both in one commit
+     * keeps a single undo step for the whole choice.
+     */
+    fun rectifyAndFitToDimensions(): RectifyProblem? {
+        val current = _openPlan.value ?: return null
+        val rectified = when (val result = PlanRectify.rectify(current)) {
+            RectifyResult.Unchanged -> current
+            is RectifyResult.Failed -> return result.problem
+            is RectifyResult.Changed -> result.document
+        }
+        applyFit(current, PlanScale.fitToDimensions(rectified))
+        return null
+    }
+
+    private fun applyFit(previous: PlanDocument, fitted: PlanDocument) {
+        if (fitted === previous) return
+        commit(fitted.copy(updatedAt = System.currentTimeMillis()))
+        if (PlanScale.mismatchedEdgeIds(fitted).isNotEmpty()) {
+            report(R.string.plan_fit_dimensions_remaining)
+        }
+    }
+
     /**
      * Inserts a node on [edgeId] at [at], splitting the edge into two independent edges.
      *

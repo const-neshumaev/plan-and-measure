@@ -49,13 +49,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
+import com.planmeasure.plans.PlanAxis
 import com.planmeasure.plans.PlanCalculationKind
 import com.planmeasure.plans.PlanDimension
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.plans.PlanEditing
 import com.planmeasure.plans.PlanPoint
+import com.planmeasure.plans.PlanRectify
 import com.planmeasure.plans.PlanScale
 import com.planmeasure.plans.PlansViewModel
+import com.planmeasure.plans.RectifyProblem
+import com.planmeasure.plans.RectifyResult
 import com.planmeasure.ui.components.ConnectBanner
 import com.planmeasure.ui.components.ListNameDialog
 import com.planmeasure.ui.components.UnitBar
@@ -112,9 +116,41 @@ fun PlanEditorScreen(
     ) { mutableStateOf<Set<String>>(emptySet()) }
     var subtractHoles by rememberSaveable { mutableStateOf(true) }
     var showSaveCalculation by rememberSaveable { mutableStateOf(false) }
+    var rectifyProblem by remember { mutableStateOf<RectifyProblem?>(null) }
+    var fitPrompt by remember { mutableStateOf(false) }
 
     // The selection must not outlive its edge: undo or a full clear removes it.
     val selectedEdge = plan.edges.firstOrNull { it.id == selectedEdgeId }
+
+    // An alignment item is shown only while it would change the selected wall: a wall that already
+    // lies on the axis is left out, and so is one whose alignment would collapse it or a neighbour.
+    val canMakeHorizontal = remember(plan, selectedEdge?.id) {
+        selectedEdge?.let { PlanEditing.alignEdge(plan, it.id, PlanAxis.HORIZONTAL) !== plan } == true
+    }
+    val canMakeVertical = remember(plan, selectedEdge?.id) {
+        selectedEdge?.let { PlanEditing.alignEdge(plan, it.id, PlanAxis.VERTICAL) !== plan } == true
+    }
+
+    // The whole-sketch item is offered until there is nothing left to align. A refused
+    // transformation stays visible: the dialog has to explain why the sketch cannot be aligned.
+    // The result is computed only while the menu is open, so dragging does not pay for it.
+    val rectifyResult = remember(plan, menuOpen) {
+        if (menuOpen) PlanRectify.rectify(plan) else null
+    }
+    val canRectify = rectifyResult is RectifyResult.Changed ||
+        rectifyResult is RectifyResult.Failed
+
+    // Fitting is offered when the plan has dimensions and the result would change something. An
+    // unscaled plan converted from a survey is included: the fit takes its scale from the oldest
+    // dimension. A drawing that already agrees with its dimensions has nothing to fit.
+    val fitResult = remember(plan, menuOpen) {
+        if (menuOpen && plan.edges.any { it.dimension != null }) {
+            PlanScale.fitToDimensions(plan)
+        } else {
+            null
+        }
+    }
+    val canFitToDimensions = fitResult != null && fitResult !== plan
 
     // The field follows the document, so an incoming rangefinder reading, an undo or a unit
     // change replaces the shown value; typing cannot trigger this, because the document changes
@@ -374,10 +410,84 @@ fun PlanEditorScreen(
                                         showGrid = !showGrid
                                     },
                                 )
+                                if (tool == PlanTool.Edit && canRectify) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.plan_rectify_sketch)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_align_axes),
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            rectifyProblem = viewModel.rectifySketch()
+                                        },
+                                    )
+                                }
+                                if (canFitToDimensions) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.plan_fit_to_dimensions)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_fit_dimensions),
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            if (rectifyResult is RectifyResult.Changed) {
+                                                // The sketch is not orthogonal and can be aligned:
+                                                // offer both phases before the fit, in any mode.
+                                                fitPrompt = true
+                                            } else {
+                                                commitDimension()
+                                                cardOpen = false
+                                                viewModel.fitToDimensions()
+                                            }
+                                        },
+                                    )
+                                }
                                 // Deleting the line itself stays in Edit: in Dimensions mode the
                                 // card owns the delete action, so the same trash must not remove
                                 // the wall behind it.
                                 if (tool == PlanTool.Edit && selectedEdge != null) {
+                                    if (canMakeHorizontal) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.plan_make_horizontal)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_align_horizontal),
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                viewModel.alignEdge(
+                                                    selectedEdge.id,
+                                                    PlanAxis.HORIZONTAL,
+                                                )
+                                            },
+                                        )
+                                    }
+                                    if (canMakeVertical) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.plan_make_vertical)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_align_vertical),
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                viewModel.alignEdge(
+                                                    selectedEdge.id,
+                                                    PlanAxis.VERTICAL,
+                                                )
+                                            },
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.plan_delete_edge)) },
                                         leadingIcon = {
@@ -739,6 +849,60 @@ fun PlanEditorScreen(
             onRename = viewModel::renameCalculation,
             onDelete = viewModel::deleteCalculation,
             onCommentChange = viewModel::setCalculationComment,
+        )
+    }
+
+    if (fitPrompt) {
+        AlertDialog(
+            onDismissRequest = { fitPrompt = false },
+            title = { Text(stringResource(R.string.plan_fit_prompt_title)) },
+            text = { Text(stringResource(R.string.plan_fit_prompt_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        fitPrompt = false
+                        commitDimension()
+                        cardOpen = false
+                        rectifyProblem = viewModel.rectifyAndFitToDimensions()
+                    },
+                ) {
+                    Text(stringResource(R.string.plan_fit_prompt_align))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        fitPrompt = false
+                        commitDimension()
+                        cardOpen = false
+                        viewModel.fitToDimensions()
+                    },
+                ) {
+                    Text(stringResource(R.string.plan_fit_prompt_only))
+                }
+            },
+        )
+    }
+
+    rectifyProblem?.let { problem ->
+        AlertDialog(
+            onDismissRequest = { rectifyProblem = null },
+            title = { Text(stringResource(R.string.plan_rectify_failed_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        when (problem) {
+                            RectifyProblem.COLLAPSED_WALL -> R.string.plan_rectify_failed_collapsed
+                            RectifyProblem.OVERLAPPING_WALLS -> R.string.plan_rectify_failed_overlap
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { rectifyProblem = null }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
         )
     }
 

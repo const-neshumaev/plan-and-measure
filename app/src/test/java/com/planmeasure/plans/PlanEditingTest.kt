@@ -626,6 +626,92 @@ class PlanEditingTest {
         assertSame(plan, PlanEditing.splitEdge(plan, "missing", PlanPoint(5.0, 2.0), ids))
     }
 
+    @Test
+    fun alignEdgePullsBothEndsToTheMeanCoordinate() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 6.0)
+        val edge = plan.edges.single()
+
+        val aligned = PlanEditing.alignEdge(plan, edge.id, PlanAxis.HORIZONTAL)
+
+        assertEquals(PlanPoint(2.0, 4.0), positionOf(aligned, edge.startNodeId))
+        assertEquals(PlanPoint(8.0, 4.0), positionOf(aligned, edge.endNodeId))
+        assertEquals(1, aligned.edgeCount)
+    }
+
+    @Test
+    fun alignEdgeKeepsWallsStraightenedBefore() {
+        var plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 4.0)
+        plan = segment(plan, 8.0, 4.0, 10.0, 10.0)
+        plan = segment(plan, 10.0, 10.0, 4.0, 8.0)
+        plan = segment(plan, 4.0, 8.0, 2.0, 2.0)
+        val edges = plan.contours.single().edges
+
+        plan = PlanEditing.alignEdge(plan, edges[0].id, PlanAxis.HORIZONTAL)
+        plan = PlanEditing.alignEdge(plan, edges[1].id, PlanAxis.VERTICAL)
+        plan = PlanEditing.alignEdge(plan, edges[2].id, PlanAxis.HORIZONTAL)
+        plan = PlanEditing.alignEdge(plan, edges[3].id, PlanAxis.VERTICAL)
+
+        val corners = plan.contours.single().edges.map { edge ->
+            positionOf(plan, edge.startNodeId) to positionOf(plan, edge.endNodeId)
+        }
+        corners.forEachIndexed { index, (start, end) ->
+            val startPoint = requireNotNull(start)
+            val endPoint = requireNotNull(end)
+            if (index % 2 == 0) {
+                assertEquals(startPoint.y, endPoint.y, 1e-9)
+            } else {
+                assertEquals(startPoint.x, endPoint.x, 1e-9)
+            }
+        }
+        assertTrue(plan.contours.single().isClosed)
+    }
+
+    @Test
+    fun alignEdgeIgnoresWallAlreadyOnTheAxis() {
+        val plan = square()
+        val bottom = plan.edges.first()
+
+        assertSame(plan, PlanEditing.alignEdge(plan, bottom.id, PlanAxis.HORIZONTAL))
+        assertSame(plan, PlanEditing.alignEdge(plan, "missing", PlanAxis.VERTICAL))
+    }
+
+    @Test
+    fun alignEdgeRefusesWhenTheWallWouldCollapse() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 2.0, 8.0)
+        val edge = plan.edges.single()
+
+        // Bringing a vertical wall to horizontal would leave two nodes on the same spot.
+        assertSame(plan, PlanEditing.alignEdge(plan, edge.id, PlanAxis.HORIZONTAL))
+        assertSame(plan, PlanEditing.alignEdge(plan, edge.id, PlanAxis.VERTICAL))
+    }
+
+    @Test
+    fun alignEdgeRefusesWhenANeighbourWouldCollapse() {
+        var plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 4.0)
+        plan = segment(plan, 8.0, 4.0, 8.0, 3.0)
+
+        // The shared node moves from y = 4 to y = 3, which would flatten the short wall above it.
+        assertSame(plan, PlanEditing.alignEdge(plan, plan.edges.first().id, PlanAxis.HORIZONTAL))
+    }
+
+    @Test
+    fun alignEdgeKeepsTheDimensionOnTheWall() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 6.0)
+        val edge = plan.edges.single()
+        val dimension = PlanDimension(
+            valueMm = "3200",
+            source = MeasurementSource.MANUAL,
+            updatedAt = 2_000L,
+        )
+        val annotated = PlanEditing.setDimension(plan, edge.id, dimension)
+
+        val aligned = PlanEditing.alignEdge(annotated, edge.id, PlanAxis.HORIZONTAL)
+
+        assertEquals(dimension, aligned.edges.single().dimension)
+        // Aligning shortens the slanted wall, so the value no longer matches the drawing.
+        assertTrue(PlanScale.isMismatched(aligned, edge.id))
+    }
+
     private fun segment(
         plan: PlanDocument,
         fromX: Double,

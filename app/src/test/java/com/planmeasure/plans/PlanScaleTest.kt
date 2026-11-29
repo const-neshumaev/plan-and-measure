@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -167,6 +168,95 @@ class PlanScaleTest {
     }
 
     @Test
+    fun fitToDimensionsRepairsTheWallTheDragBroke() {
+        val plan = chain()
+        val first = plan.edges.first()
+        val scaled = PlanEditing.setDimension(plan, first.id, dimension("6000", 2_000L))
+        val dragged = PlanEditing.moveNode(scaled, "b", PlanPoint(8.0, 4.0), magnetRadius = 0.0)
+        assertTrue(PlanScale.isMismatched(dragged, first.id))
+
+        // Re-applying the stored dimensions repairs the wall without entering a new one.
+        val fitted = PlanScale.fitToDimensions(dragged)
+
+        assertFalse(PlanScale.isMismatched(fitted, first.id))
+        assertEquals(6000.0, drawn(fitted, "first") ?: 0.0, MM_TOLERANCE)
+        assertDirectionsKept(dragged, fitted)
+    }
+
+    @Test
+    fun fitToDimensionsTakesTheScaleFromTheOldestDimension() {
+        // A plan converted from a survey carries labels but no scale (ADR 0023), and that is where
+        // the explicit fit is expected to work.
+        val plan = withDimensions(
+            chain(),
+            mapOf(
+                "first" to dimension("6000", 2_000L),
+                "second" to dimension("2000", 3_000L),
+            ),
+        )
+        assertNull(plan.mmPerUnit)
+
+        val fitted = PlanScale.fitToDimensions(plan)
+
+        assertEquals(1000.0, fitted.mmPerUnit ?: 0.0, 1e-9)
+        assertEquals("first", fitted.scaleEdgeId)
+        assertEquals(6000.0, drawn(fitted, "first") ?: 0.0, MM_TOLERANCE)
+        assertEquals(2000.0, drawn(fitted, "second") ?: 0.0, MM_TOLERANCE)
+        assertTrue(PlanScale.mismatchedEdgeIds(fitted).isEmpty())
+        assertDirectionsKept(plan, fitted)
+        assertEquals(PlanSize(width = 20.0, height = 20.0), fitted.world)
+    }
+
+    @Test
+    fun fitToDimensionsKeepsTheStoredScale() {
+        val plan = chain()
+        val first = plan.edges.first()
+        val scaled = PlanEditing.setDimension(plan, first.id, dimension("6000", 2_000L))
+        val agreed = PlanEditing.setDimension(
+            scaled,
+            scaled.edges.first { it.id == "second" }.id,
+            dimension("2000", 3_000L),
+        )
+
+        // A drawing that already agrees with its dimensions is left alone.
+        assertSame(agreed, PlanScale.fitToDimensions(agreed))
+
+        val dragged = PlanEditing.moveNode(agreed, "b", PlanPoint(8.0, 4.0), magnetRadius = 0.0)
+        val repaired = PlanScale.fitToDimensions(dragged)
+
+        assertEquals(1000.0, repaired.mmPerUnit ?: 0.0, 1e-9)
+        assertEquals(first.id, repaired.scaleEdgeId)
+        assertEquals(2000.0, drawn(repaired, "second") ?: 0.0, MM_TOLERANCE)
+    }
+
+    @Test
+    fun fitToDimensionsNeedsAReadableDimension() {
+        val plan = chain()
+        assertSame(plan, PlanScale.fitToDimensions(plan))
+
+        val unreadable = withDimensions(
+            chain(),
+            mapOf("first" to dimension("", 1_000L)),
+        )
+        assertSame(unreadable, PlanScale.fitToDimensions(unreadable))
+    }
+
+    @Test
+    fun fitToDimensionsLeavesAnImpossibleDimensionAsALabel() {
+        val plan = rectangle()
+        val bottom = plan.edges.first()
+        val top = plan.edges.first { it.id == "top" }
+        val scaled = PlanEditing.setDimension(plan, bottom.id, dimension("6000", 2_000L))
+        val attempted = PlanEditing.setDimension(scaled, top.id, dimension("6200", 3_000L))
+        assertTrue(PlanScale.isMismatched(attempted, top.id))
+
+        // The angles cannot hold both dimensions, so the second stays a marked label and the fit
+        // does not change the drawing.
+        assertSame(attempted, PlanScale.fitToDimensions(attempted))
+        assertEquals("6200", attempted.edges.first { it.id == "top" }.dimension?.valueMm)
+    }
+
+    @Test
     fun nextDimensionFitsTheWallsTheDragBroke() {
         val plan = chain()
         val (first, second) = plan.edges
@@ -324,6 +414,20 @@ class PlanScaleTest {
 
     private fun drawn(document: PlanDocument, edgeId: String): Double? =
         PlanScale.drawnMillimeters(document, edgeId)
+
+    private fun withDimensions(
+        document: PlanDocument,
+        dimensions: Map<String, PlanDimension>,
+    ): PlanDocument = document.copy(
+        contours = document.contours.map { contour ->
+            contour.copy(
+                edges = contour.edges.map { edge ->
+                    val dimension = dimensions[edge.id]
+                    if (dimension != null) edge.copy(dimension = dimension) else edge
+                },
+            )
+        },
+    )
 
     private fun middleOf(document: PlanDocument, edgeId: String): PlanPoint {
         val edge = document.edges.first { it.id == edgeId }

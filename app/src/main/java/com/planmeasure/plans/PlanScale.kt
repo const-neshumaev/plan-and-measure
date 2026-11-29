@@ -134,6 +134,55 @@ object PlanScale {
     }
 
     /**
+     * Re-applies every stored dimension to the current drawing without adding a new one.
+     *
+     * The drawing keeps the directions it has now: dimensions only set lengths, exactly as when
+     * they are entered (ADR 0012). This is the explicit repair after a shape edit or after the
+     * sketch was aligned to the axes, so the user does not have to re-enter a dimension to make the
+     * plan agree with the measurements again.
+     *
+     * A plan converted from a survey carries dimension labels but no scale (ADR 0023). An explicit
+     * fit is the user asking to use them, so the oldest readable dimension sets the ratio, as if it
+     * had been confirmed in its card. Later fits keep the stored ratio.
+     *
+     * Returns the same instance when there is nothing to apply or the drawing already agrees.
+     */
+    fun fitToDimensions(document: PlanDocument): PlanDocument {
+        val scaled = withScaleFromOldestDimension(document) ?: return document
+        return refit(scaled).withWorldTrimmedToDrawing()
+    }
+
+    /**
+     * The document with a scale taken from the oldest readable dimension, or `null` when there is
+     * no usable dimension and the plan has no scale yet.
+     */
+    private fun withScaleFromOldestDimension(document: PlanDocument): PlanDocument? {
+        val existingScale = document.mmPerUnit
+        if (existingScale != null) return if (existingScale > 0.0) document else null
+
+        val source = document.edges.withIndex()
+            .mapNotNull { (index, edge) ->
+                val dimension = edge.dimension ?: return@mapNotNull null
+                val value = dimension.valueMm.toDoubleOrNull() ?: return@mapNotNull null
+                val length = edgeLength(document, edge) ?: return@mapNotNull null
+                if (value <= 0.0) return@mapNotNull null
+                ScaleSource(
+                    updatedAt = dimension.updatedAt,
+                    index = index,
+                    edge = edge,
+                    value = value,
+                    length = length,
+                )
+            }
+            .minWithOrNull(compareBy({ it.updatedAt }, { it.index }))
+            ?: return null
+
+        val scale = source.value / source.length
+        if (scale <= 0.0) return null
+        return document.copy(mmPerUnit = scale, scaleEdgeId = source.edge.id)
+    }
+
+    /**
      * Drops a scale the document can no longer justify.
      *
      * Called after every edit that can remove a dimension: a plan without dimensions is a plain
@@ -450,6 +499,15 @@ object PlanScale {
         val index: Int,
         val wallIndex: Int,
         val target: Double,
+    )
+
+    /** A dimension that can set the scale of a plan converted without one. */
+    private class ScaleSource(
+        val updatedAt: Long,
+        val index: Int,
+        val edge: PlanEdge,
+        val value: Double,
+        val length: Double,
     )
 
     /** An edge as it is drawn: fixed direction, length to solve for. */
