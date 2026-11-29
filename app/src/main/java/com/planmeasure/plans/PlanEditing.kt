@@ -16,6 +16,9 @@ import kotlin.math.hypot
  * Editing the shape afterwards does not run that fit: a drag stays free, and a dimension it breaks
  * is marked instead of pulling the finger back.
  */
+/** Axis a wall is pulled to by [PlanEditing.alignEdge]. */
+enum class PlanAxis { HORIZONTAL, VERTICAL }
+
 object PlanEditing {
 
     /**
@@ -136,6 +139,73 @@ object PlanEditing {
                 } else {
                     node
                 }
+            },
+        )
+    }
+
+    /**
+     * Aligns [edgeId] to [axis] by pulling both of its nodes to one shared coordinate.
+     *
+     * A horizontal wall gets the mean `y` of its ends, a vertical one the mean `x`. This is the
+     * least total movement of the two nodes and, unlike a rotation that keeps the wall length, it
+     * changes only one coordinate. That matters because nodes are shared: straightening the
+     * perpendicular walls afterwards does not tilt the walls already straightened, so a sketch can
+     * be turned into a rectangle one wall at a time.
+     *
+     * Node ids, contours and dimensions stay as they are; neighbouring walls follow the moved
+     * nodes and may change their angle. A dimension on the aligned wall or next to it then
+     * disagrees with the drawing and is marked as such, which is the normal rule for a shape edit
+     * (ADR 0012).
+     *
+     * Returns the same instance when the edge is unknown or already lies on the axis, when the
+     * result would be shorter than [PlanGeometry.MIN_SEGMENT], or when pulling a node would
+     * collapse a wall that touches it. The sheet is never changed: the new coordinates lie between
+     * the old ones.
+     */
+    fun alignEdge(
+        document: PlanDocument,
+        edgeId: String,
+        axis: PlanAxis,
+    ): PlanDocument {
+        val edge = document.edges.firstOrNull { it.id == edgeId } ?: return document
+        val start = document.nodes.firstOrNull { it.id == edge.startNodeId } ?: return document
+        val end = document.nodes.firstOrNull { it.id == edge.endNodeId } ?: return document
+        if (start.id == end.id) return document
+
+        val sharedY = (start.y + end.y) / 2
+        val sharedX = (start.x + end.x) / 2
+        val startAligned = when (axis) {
+            PlanAxis.HORIZONTAL -> PlanPoint(start.x, sharedY)
+            PlanAxis.VERTICAL -> PlanPoint(sharedX, start.y)
+        }
+        val endAligned = when (axis) {
+            PlanAxis.HORIZONTAL -> PlanPoint(end.x, sharedY)
+            PlanAxis.VERTICAL -> PlanPoint(sharedX, end.y)
+        }
+        if (startAligned == PlanPoint(start.x, start.y) && endAligned == PlanPoint(end.x, end.y)) {
+            return document
+        }
+        if (distance(startAligned, endAligned) < PlanGeometry.MIN_SEGMENT) return document
+
+        val moved = mapOf(start.id to startAligned, end.id to endAligned)
+        val nodesById = document.nodes.associateBy { it.id }
+        val collapsesWall = document.edges.any { other ->
+            if (other.id == edge.id) return@any false
+            if (other.startNodeId !in moved && other.endNodeId !in moved) return@any false
+            val otherStart = moved[other.startNodeId]
+                ?: nodesById[other.startNodeId]?.let { PlanPoint(it.x, it.y) }
+                ?: return@any false
+            val otherEnd = moved[other.endNodeId]
+                ?: nodesById[other.endNodeId]?.let { PlanPoint(it.x, it.y) }
+                ?: return@any false
+            distance(otherStart, otherEnd) < PlanGeometry.MIN_SEGMENT
+        }
+        if (collapsesWall) return document
+
+        return document.copy(
+            nodes = document.nodes.map { node ->
+                val aligned = moved[node.id]
+                if (aligned != null) node.copy(x = aligned.x, y = aligned.y) else node
             },
         )
     }
