@@ -124,6 +124,30 @@ class Plan3dProjectionTest {
     }
 
     @Test
+    fun crossingWallsGetAVerticalSeamOnTheirOutlines() {
+        val document = crossingWallsDocument()
+        val walls = Plan3dProjection.scene(document).filter { it.kind == Plan3dFaceKind.WALL }
+
+        assertEquals(2, walls.size)
+        walls.forEach { wall ->
+            val seam = wall.outline.firstOrNull { it.size == 2 }
+            assertNotNull("a crossing wall must carry the seam", seam)
+            assertEquals(2.0, seam!![0].x, 1e-9)
+            assertEquals(0.0, seam[0].y, 1e-9)
+            assertEquals(0.0, seam[0].z, 1e-9)
+            assertEquals(2.7, seam[1].z, 1e-9)
+        }
+    }
+
+    @Test
+    fun adjacentWallsDoNotAddASeam() {
+        val wall = Plan3dProjection.scene(rectangleDocument())
+            .single { it.edgeId == "bottom" }
+
+        assertTrue(wall.outline.none { it.size == 2 })
+    }
+
+    @Test
     fun jsonRoundTripKeepsTheBaseAndOpenings() {
         val document = rectangleDocument().copy(
             openings = listOf(
@@ -153,6 +177,30 @@ class Plan3dProjectionTest {
         assertEquals(document, decoded)
         assertNotNull(decoded.base.mmPerUnit)
     }
+
+    private fun crossingWallsDocument(): Plan3dDocument = Plan3dDocument(
+        id = "doc",
+        name = "Cross",
+        createdAt = 0,
+        heightMm = "2700",
+        base = PlanDocument(
+            id = "base",
+            name = "Base",
+            unit = LengthUnit.METERS,
+            createdAt = 0,
+            mmPerUnit = 1000.0,
+            nodes = listOf(
+                PlanNode("a1", 0.0, 0.0),
+                PlanNode("a2", 4.0, 0.0),
+                PlanNode("b1", 2.0, -2.0),
+                PlanNode("b2", 2.0, 2.0),
+            ),
+            contours = listOf(
+                PlanContour(id = "h", edges = listOf(PlanEdge("horizontal", "a1", "a2"))),
+                PlanContour(id = "v", edges = listOf(PlanEdge("vertical", "b1", "b2"))),
+            ),
+        ),
+    )
 
     private fun rectangleDocument(): Plan3dDocument = Plan3dDocument(
         id = "doc",

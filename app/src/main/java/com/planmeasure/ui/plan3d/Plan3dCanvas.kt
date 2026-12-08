@@ -1,5 +1,6 @@
 package com.planmeasure.ui.plan3d
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -7,16 +8,17 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -24,6 +26,8 @@ import com.planmeasure.plan3d.Plan3dDocument
 import com.planmeasure.plan3d.Plan3dFaceKind
 import com.planmeasure.plan3d.Plan3dProjectedFace
 import com.planmeasure.plan3d.Plan3dProjection
+import com.planmeasure.plan3d.Plan3dRaster
+import com.planmeasure.plan3d.Plan3dRasterFace
 import com.planmeasure.plan3d.Plan3dViewport
 import kotlin.math.max
 
@@ -56,6 +60,38 @@ internal fun rememberPlan3dPalette(): Plan3dPalette {
     )
 }
 
+/**
+ * Reusable pixel, depth and bitmap buffers for [Plan3dRaster].
+ *
+ * The 3D view redraws on every orbit gesture; keeping the buffers between frames avoids a fresh
+ * multi-megabyte allocation on each pointer move.
+ */
+internal class Plan3dRasterizer {
+    private var pixels = IntArray(0)
+    private var depth = FloatArray(0)
+    private var bitmap: Bitmap? = null
+    private var bufferWidth = 0
+    private var bufferHeight = 0
+
+    fun image(faces: List<Plan3dRasterFace>, width: Int, height: Int): ImageBitmap {
+        ensureBuffers(width, height)
+        Plan3dRaster.rasterize(faces, width, height, pixels, depth)
+        val target = requireNotNull(bitmap)
+        target.setPixels(pixels, 0, width, 0, 0, width, height)
+        return target.asImageBitmap()
+    }
+
+    private fun ensureBuffers(width: Int, height: Int) {
+        if (width == bufferWidth && height == bufferHeight && bitmap != null) return
+        bufferWidth = width
+        bufferHeight = height
+        val size = width * height
+        pixels = IntArray(size)
+        depth = FloatArray(size)
+        bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    }
+}
+
 private const val ORBIT_SMOOTHING_KEEP = 0.55f
 private const val ORBIT_SMOOTHING_NEW = 0.45f
 
@@ -77,6 +113,7 @@ internal fun Plan3dCanvas(
     modifier: Modifier = Modifier,
 ) {
     val palette = rememberPlan3dPalette()
+    val rasterizer = remember { Plan3dRasterizer() }
     val liveViewport = rememberUpdatedState(viewport)
     val liveOnViewportChange = rememberUpdatedState(onViewportChange)
     val liveOnSelectFace = rememberUpdatedState(onSelectFace)
@@ -167,6 +204,7 @@ internal fun Plan3dCanvas(
             palette = palette,
             selectedEdgeId = selectedEdgeId,
             showOpeningHoles = true,
+            rasterizer = rasterizer,
         )
     }
 }
@@ -177,9 +215,14 @@ internal fun DrawScope.drawPlan3dFaces(
     palette: Plan3dPalette,
     selectedEdgeId: String?,
     showOpeningHoles: Boolean,
+    rasterizer: Plan3dRasterizer,
 ) {
+    val width = size.width.toInt()
+    val height = size.height.toInt()
+    if (width <= 0 || height <= 0) return
+
     val light = Offset(0.35f, -0.55f)
-    faces.forEach { projected ->
+    val rasterFaces = faces.map { projected ->
         val face = projected.face
         val selected = face.edgeId != null && face.edgeId == selectedEdgeId
         val base = when (face.kind) {
@@ -196,100 +239,56 @@ internal fun DrawScope.drawPlan3dFaces(
 
             else -> base
         }
-        val path = projectedPath(projected, showOpeningHoles)
-        if (path == null) return@forEach
-        drawPath(path, color = shade)
-        // A translucent opening keeps the wall readable while still showing the hole.
-        if (showOpeningHoles) {
-            projected.holes.forEach { hole ->
-                if (hole.size >= 3) {
-                    val holePath = Path().apply {
-                        moveTo(hole[0].x, hole[0].y)
-                        for (index in 1 until hole.size) lineTo(hole[index].x, hole[index].y)
-                        close()
-                    }
-                    drawPath(holePath, color = palette.opening.copy(alpha = 0.55f))
-                }
-            }
-        }
-        // Stroke the real boundary of the face: an opening touching an edge is a notch, so a
-        // door standing on the floor leaves no line under it. The small preview keeps its solid
-        // outer frame because it does not show the openings at all.
-        val outlineLoops = if (showOpeningHoles) projected.outline else listOf(projected.outer)
-        val outline = Path()
-        outlineLoops.forEach { loop ->
-            if (loop.size < 2) return@forEach
-            outline.moveTo(loop[0].x, loop[0].y)
-            for (index in 1 until loop.size) outline.lineTo(loop[index].x, loop[index].y)
-            outline.close()
-        }
-        drawPath(
-            path = outline,
-            color = if (selected) palette.selectedOutline else palette.outline,
-            style = Stroke(width = if (selected) 3.dp.toPx() else 1.2f.dp.toPx()),
+        Plan3dRasterFace(
+            outer = projected.outer,
+            holes = projected.holes,
+            outline = if (showOpeningHoles) projected.outline else listOf(projected.outer),
+            fillColor = shade.toArgb(),
+            outlineColor = (if (selected) palette.selectedOutline else palette.outline).toArgb(),
+            outlineWidth = if (selected) 3.dp.toPx() else 1.2f.dp.toPx(),
+            openingColor = palette.opening.copy(alpha = 0.55f).toArgb(),
+            cutHoles = showOpeningHoles,
         )
-        // The offset of an opening is measured from the start of the edge, which is invisible in
-        // 3D. A short arrow along the bottom of the selected wall shows where the count starts
-        // and which way it grows, so a wall seen from the inside is no longer confusing. It is
-        // drawn with the wall, so a nearer wall hides it together with the wall itself.
-        if (selected && showOpeningHoles && face.kind == Plan3dFaceKind.WALL) {
-            val start = projected.outer.getOrNull(0)
-            val end = projected.outer.getOrNull(1)
-            val top = projected.outer.getOrNull(3)
-            if (start != null && end != null && top != null) {
-                // Shift onto the wall face so the floor outline cannot paint over the arrow.
-                val up = Offset(top.x - start.x, top.y - start.y)
-                val upLength = up.getDistance()
-                val inset = if (upLength > 0f) up / upLength * 10.dp.toPx() else Offset.Zero
-                val arrowStart = Offset(start.x, start.y) + inset
-                val arrowEnd = Offset(
-                    start.x + (end.x - start.x) * OFFSET_ARROW_FRACTION,
-                    start.y + (end.y - start.y) * OFFSET_ARROW_FRACTION,
-                ) + inset
-                // The selected wall is filled with `primary`, but an opening on it is a light
-                // translucent panel. A halo in the opposite tone keeps the arrow readable on both.
-                drawPlan3dOffsetArrow(
-                    start = arrowStart,
-                    end = arrowEnd,
-                    color = palette.offsetArrowHalo,
-                    strokeWidth = 4.dp.toPx(),
-                )
-                drawPlan3dOffsetArrow(
-                    start = arrowStart,
-                    end = arrowEnd,
-                    color = palette.offsetArrow,
-                    strokeWidth = 2.dp.toPx(),
-                )
-            }
-        }
     }
+
+    // A depth buffer resolves which wall is in front per pixel, so overlapping rooms and walls that
+    // cross a slab occlude each other correctly instead of being painted wholly in front or behind
+    // (ADR 0040).
+    drawImage(rasterizer.image(rasterFaces, width, height))
+
+    if (!showOpeningHoles || selectedEdgeId == null) return
+    val selectedFace = faces.firstOrNull { it.face.edgeId == selectedEdgeId } ?: return
+    val start = selectedFace.outer.getOrNull(0) ?: return
+    val end = selectedFace.outer.getOrNull(1) ?: return
+    val top = selectedFace.outer.getOrNull(3) ?: return
+    // The offset of an opening is measured from the start of the edge, which is invisible in 3D.
+    // A short arrow along the bottom of the selected wall shows where the count starts and which
+    // way it grows, so a wall seen from the inside is no longer confusing.
+    val up = Offset(top.x - start.x, top.y - start.y)
+    val upLength = up.getDistance()
+    val inset = if (upLength > 0f) up / upLength * 10.dp.toPx() else Offset.Zero
+    val arrowStart = Offset(start.x, start.y) + inset
+    val arrowEnd = Offset(
+        start.x + (end.x - start.x) * OFFSET_ARROW_FRACTION,
+        start.y + (end.y - start.y) * OFFSET_ARROW_FRACTION,
+    ) + inset
+    // The selected wall is filled with `primary`, but an opening on it is a light panel. A halo in
+    // the opposite tone keeps the arrow readable on both.
+    drawPlan3dOffsetArrow(
+        start = arrowStart,
+        end = arrowEnd,
+        color = palette.offsetArrowHalo,
+        strokeWidth = 4.dp.toPx(),
+    )
+    drawPlan3dOffsetArrow(
+        start = arrowStart,
+        end = arrowEnd,
+        color = palette.offsetArrow,
+        strokeWidth = 2.dp.toPx(),
+    )
 }
 
 private const val OFFSET_ARROW_FRACTION = 0.35f
-
-private fun projectedPath(
-    projected: Plan3dProjectedFace,
-    withHoles: Boolean,
-): Path? {
-    val outer = projected.outer
-    if (outer.size < 3) return null
-    val path = Path().apply {
-        moveTo(outer[0].x, outer[0].y)
-        for (index in 1 until outer.size) lineTo(outer[index].x, outer[index].y)
-        close()
-        if (withHoles) {
-            projected.holes.forEach { hole ->
-                if (hole.size >= 3) {
-                    moveTo(hole[0].x, hole[0].y)
-                    for (index in 1 until hole.size) lineTo(hole[index].x, hole[index].y)
-                    close()
-                }
-            }
-        }
-    }
-    if (withHoles) path.fillType = PathFillType.EvenOdd
-    return path
-}
 
 /** Small preview of a 3D plan for a list row; falls back to an empty frame without a model. */
 @Composable
@@ -298,6 +297,7 @@ internal fun Plan3dThumbnail(
     modifier: Modifier = Modifier,
 ) {
     val palette = rememberPlan3dPalette()
+    val rasterizer = remember { Plan3dRasterizer() }
     Canvas(modifier = modifier.clipToBounds()) {
         val faces = Plan3dProjection.projectedScene(
             document = document,
@@ -318,6 +318,7 @@ internal fun Plan3dThumbnail(
             ),
             selectedEdgeId = null,
             showOpeningHoles = false,
+            rasterizer = rasterizer,
         )
     }
 }
