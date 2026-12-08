@@ -250,7 +250,9 @@ object Plan3dProjection {
         val heightUnits = heightMm / millimetersPerUnit
         val modelCenter = bounds(document)?.let { Vec3(it.centerX, it.centerY, 0.0) }
             ?: Vec3(0.0, 0.0, 0.0)
-        val walls = Plan3dGeometry.faces(document).mapNotNull { face ->
+        val baseFaces = Plan3dGeometry.faces(document)
+        val creases = wallCreases(baseFaces, heightUnits)
+        val walls = baseFaces.mapNotNull { face ->
             val start = Vec3(face.start.x, face.start.y, 0.0)
             val end = Vec3(face.end.x, face.end.y, 0.0)
             val direction = (end - start).normalized()
@@ -291,7 +293,7 @@ object Plan3dProjection {
                             val base = start + direction * (point.x / millimetersPerUnit)
                             Vec3(base.x, base.y, point.y / millimetersPerUnit)
                         }
-                    },
+                    } + creases[face.edgeId].orEmpty(),
                 wallStart = start,
                 wallDirection = direction,
                 wallLengthUnits = face.lengthUnits,
@@ -399,6 +401,54 @@ object Plan3dProjection {
             if (current == null || t < current.second) best = edgeId to t
         }
         return best?.first
+    }
+
+    /**
+     * Vertical crease lines where two walls cross without sharing a base node.
+     *
+     * A wall drawn as one rectangle carries only its own boundary, so where two walls intersect in
+     * the middle of both faces (overlapping rooms, a wall passing through another) the shared seam
+     * lies inside both rectangles and no edge is drawn. The depth buffer then shows a clean colour
+     * boundary only if the walls differ; when they are the same colour the crossing is invisible.
+     * These seam segments are appended to each wall's outline so the junction reads as an edge.
+     * Junctions at a wall's end already have that wall's own vertical edge and are not repeated.
+     */
+    private fun wallCreases(
+        faces: List<Plan3dFace>,
+        heightUnits: Double,
+    ): Map<String, List<List<Vec3>>> {
+        val result = mutableMapOf<String, MutableList<List<Vec3>>>()
+        for (i in faces.indices) {
+            for (j in i + 1 until faces.size) {
+                val point = crossing(faces[i], faces[j]) ?: continue
+                val seam = listOf(
+                    Vec3(point.x, point.y, 0.0),
+                    Vec3(point.x, point.y, heightUnits),
+                )
+                result.getOrPut(faces[i].edgeId) { mutableListOf() }.add(seam)
+                result.getOrPut(faces[j].edgeId) { mutableListOf() }.add(seam)
+            }
+        }
+        return result
+    }
+
+    /** Where [first] and [second] cross, both strictly inside their segments; `null` otherwise. */
+    private fun crossing(first: Plan3dFace, second: Plan3dFace): PlanPoint? {
+        val rx = first.end.x - first.start.x
+        val ry = first.end.y - first.start.y
+        val sx = second.end.x - second.start.x
+        val sy = second.end.y - second.start.y
+        val denominator = rx * sy - ry * sx
+        if (abs(denominator) < 1e-12) return null
+        val qpx = second.start.x - first.start.x
+        val qpy = second.start.y - first.start.y
+        val t = (qpx * sy - qpy * sx) / denominator
+        val u = (qpx * ry - qpy * rx) / denominator
+        val epsilon = 1e-9
+        val tInside = t > epsilon && t < 1.0 - epsilon
+        val uInside = u > epsilon && u < 1.0 - epsilon
+        if (!tInside || !uInside) return null
+        return PlanPoint(first.start.x + t * rx, first.start.y + t * ry)
     }
 
     private fun polygonCenter(points: List<PlanPoint>): Vec3 {
