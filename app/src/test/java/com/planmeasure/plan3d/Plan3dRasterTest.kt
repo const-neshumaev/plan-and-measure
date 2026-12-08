@@ -1,6 +1,7 @@
 package com.planmeasure.plan3d
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Plan3dRasterTest {
@@ -67,6 +68,60 @@ class Plan3dRasterTest {
         // The far outline is visible on the uncovered left edge and hidden under the near cover.
         assertEquals(green, pixels[5 * 10 + 0])
         assertEquals(blue, pixels[5 * 10 + 9])
+    }
+
+    @Test
+    fun aTranslucentFaceTintsTheFaceBehindItWithoutHidingIt() {
+        val wall = face(quad(0f, 0f, 10f, 10f, depth = 10.0), fill = blue)
+        val ceiling = face(quad(0f, 0f, 10f, 10f, depth = 5.0), fill = 0x40FF0000.toInt())
+
+        val pixel = render(listOf(wall, ceiling))[5 * 10 + 5]
+
+        assertEquals(255, (pixel ushr 24) and 0xFF)
+        val red = (pixel ushr 16) and 0xFF
+        val blueChannel = pixel and 0xFF
+        assertTrue("red channel $red should be a faint tint", red in 1..127)
+        assertTrue("blue channel $blueChannel should stay dominant", blueChannel in 129..254)
+    }
+
+    @Test
+    fun overlappingTranslucentFacesAreTintedOnce() {
+        val wall = face(quad(0f, 0f, 10f, 10f, depth = 10.0), fill = blue)
+        val ceiling = face(quad(0f, 0f, 10f, 10f, depth = 5.0), fill = 0x40FF0000.toInt())
+
+        // A base drawn as several closed loops gives one ceiling per loop, and they overlap when the
+        // contours cross or nest. The tint must stay the same as for a single loop.
+        assertEquals(
+            render(listOf(wall, ceiling))[5 * 10 + 5],
+            render(listOf(wall, ceiling, ceiling))[5 * 10 + 5],
+        )
+    }
+
+    @Test
+    fun aTranslucentFaceBehindANearerFaceIsNotVisible() {
+        val near = face(quad(0f, 0f, 10f, 10f, depth = 3.0), fill = blue)
+        val farCeiling = face(quad(0f, 0f, 10f, 10f, depth = 8.0), fill = 0x40FF0000.toInt())
+
+        assertEquals(blue, render(listOf(farCeiling, near))[5 * 10 + 5])
+    }
+
+    @Test
+    fun anOutlineBehindATranslucentFaceStaysVisible() {
+        val wall = Plan3dRasterFace(
+            outer = quad(0f, 0f, 10f, 10f, depth = 10.0),
+            holes = emptyList(),
+            outline = listOf(quad(0f, 0f, 10f, 10f, depth = 10.0)),
+            fillColor = blue,
+            outlineColor = green,
+            outlineWidth = 3f,
+            openingColor = blue,
+            cutHoles = false,
+        )
+        val ceiling = face(quad(0f, 0f, 10f, 10f, depth = 5.0), fill = 0x40FF0000.toInt())
+
+        // A selected wall is filled and outlined below the ceiling; the outline must survive the
+        // translucent fill, otherwise the selection is invisible (ADR 0041).
+        assertEquals(green, render(listOf(wall, ceiling))[5 * 10 + 0])
     }
 
     @Test
