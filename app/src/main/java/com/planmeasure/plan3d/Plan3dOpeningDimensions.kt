@@ -50,6 +50,17 @@ object Plan3dOpeningDimensions {
     fun stored(opening: Plan3dOpening, dimension: Plan3dOpeningDimension): Plan3dSideDimension? =
         dimension.side()?.let { opening.sides.dimension(it) }
 
+    /** Stored measurement of a side in millimeters, or `null` when the side was never measured. */
+    fun measuredMm(rect: Plan3dOpeningRect, dimension: Plan3dOpeningDimension): Double? =
+        dimension.side()
+            ?.let { rect.opening.sides.dimension(it) }
+            ?.valueMm
+            ?.toDoubleOrNull()
+
+    /** The sides that actually carry a measurement; the rest follow the drawn rectangle. */
+    fun measuredSides(rect: Plan3dOpeningRect): Set<Plan3dOpeningDimension> =
+        sides.filterTo(mutableSetOf()) { measuredMm(rect, it) != null }
+
     /** Size of the drawn side [dimension] belongs to, in millimeters. */
     fun referenceMm(rect: Plan3dOpeningRect, dimension: Plan3dOpeningDimension): Double? =
         when (dimension) {
@@ -136,28 +147,37 @@ object Plan3dOpeningDimensions {
     }
 
     /**
-     * Writes the side values that actually changed and refits the rectangle.
+     * Writes the side values entered in the values dialog and forgets the sides left empty.
      *
-     * Used by the values dialog: the fields come back with every side, and storing unchanged values
-     * would make the implicit sides of a gesture-drawn opening outrank a real measurement.
-     * [valuesMm] holds canonical millimeters keyed by side; bindings are handled by the caller.
+     * [valuesMm] holds canonical millimeters keyed by side; a `null` or blank value removes the
+     * measurement, so the side follows the drawn rectangle again. A value equal to the drawn side
+     * still becomes a measurement: the user explicitly entered it, unlike the old dialog which
+     * compared against the geometry and silently dropped such input. Bindings are handled by the
+     * caller.
      */
     fun withChanges(
         opening: Plan3dOpening,
         rect: Plan3dOpeningRect,
-        valuesMm: Map<Plan3dOpeningDimension, String>,
+        valuesMm: Map<Plan3dOpeningDimension, String?>,
         updatedAt: Long,
     ): Plan3dOpening {
         var measurements = opening.sides
         var stamp = updatedAt
         var changed = false
         sides.forEach { dimension ->
-            val value = valuesMm[dimension] ?: return@forEach
-            val entered = value.toDoubleOrNull() ?: return@forEach
-            val current = displayedMm(rect, dimension)
+            val side = dimension.side() ?: return@forEach
+            val text = valuesMm[dimension]
+            val current = measuredMm(rect, dimension)
+            if (text.isNullOrBlank()) {
+                if (current != null) {
+                    measurements = measurements.with(side, null)
+                    changed = true
+                }
+                return@forEach
+            }
+            val entered = text.toDoubleOrNull() ?: return@forEach
             if (current == null || abs(current - entered) > VALUE_TOLERANCE) {
-                val side = dimension.side() ?: return@forEach
-                measurements = measurements.with(side, Plan3dSideDimension(value, stamp))
+                measurements = measurements.with(side, Plan3dSideDimension(text, stamp))
                 stamp++
                 changed = true
             }

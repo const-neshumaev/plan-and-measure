@@ -75,16 +75,23 @@ internal fun fitScale(canvas: Size, world: PlanSize, padding: Float): Float = mi
     (canvas.height - 2 * padding) / world.height.toFloat(),
 ).coerceAtLeast(0.001f)
 
-/** Pixel transform of [viewport] over [world]; the pan is clamped so the sheet stays reachable. */
+/**
+ * Pixel transform of [viewport] over [world]; the pan is clamped so the sheet stays reachable.
+ *
+ * [panMargin] leaves free room between the panned sheet and the canvas edge, so a zoomed sheet can
+ * be pulled past the border instead of ending flush with the screen.
+ */
 internal fun planTransform(
     canvas: Size,
     world: PlanSize,
     viewport: PlanViewport,
     padding: Float,
+    panMargin: Float = 0f,
 ): WorldTransform {
     val scale = fitScale(canvas, world, padding) * viewport.zoom
     val fitted = centeredOrigin(canvas, world.scaled(scale))
-    val pan = viewport.pan.clamped(canvas = canvas, content = world.scaled(scale))
+    val content = world.scaled(scale)
+    val pan = viewport.pan.clamped(canvas = canvas, content = content, margin = panMargin)
     return WorldTransform(scale = scale, origin = fitted + pan)
 }
 
@@ -94,7 +101,7 @@ internal fun planTransform(
  * The sheet point under [focus] stays under it, so the drawing zooms around the fingers instead of
  * the centre; [panChange] then follows the fingers. Zoom is limited to [MIN_ZOOM] on one end, so
  * free room around the border is always reachable, and [MAX_ZOOM] on the other; the pan is clamped
- * so the sheet cannot be thrown off screen.
+ * so the sheet cannot be thrown off screen, keeping [panMargin] of free room at the border.
  */
 internal fun PlanViewport.transformedBy(
     canvas: Size,
@@ -103,9 +110,10 @@ internal fun PlanViewport.transformedBy(
     zoomChange: Float,
     panChange: Offset,
     focus: Offset,
+    panMargin: Float = 0f,
 ): PlanViewport {
     if (!zoomChange.isFinite() || zoomChange <= 0f) return this
-    val focusInWorld = planTransform(canvas, world, this, padding).toWorld(focus)
+    val focusInWorld = planTransform(canvas, world, this, padding, panMargin).toWorld(focus)
     val zoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
     val scale = fitScale(canvas, world, padding) * zoom
     val content = world.scaled(scale)
@@ -114,7 +122,7 @@ internal fun PlanViewport.transformedBy(
         y = focus.y - focusInWorld.y.toFloat() * scale,
     )
     val pan = (origin - centeredOrigin(canvas, content) + panChange)
-        .clamped(canvas = canvas, content = content)
+        .clamped(canvas = canvas, content = content, margin = panMargin)
     return PlanViewport(zoom = zoom, pan = pan)
 }
 
@@ -129,13 +137,13 @@ private fun centeredOrigin(canvas: Size, content: Size): Offset = Offset(
 )
 
 /** Pan that keeps the sheet on the canvas; an axis where the sheet fits stays centered. */
-private fun Offset.clamped(canvas: Size, content: Size): Offset = Offset(
-    x = clampedAxis(x, content.width, canvas.width),
-    y = clampedAxis(y, content.height, canvas.height),
+private fun Offset.clamped(canvas: Size, content: Size, margin: Float): Offset = Offset(
+    x = clampedAxis(x, content.width, canvas.width, margin),
+    y = clampedAxis(y, content.height, canvas.height, margin),
 )
 
-private fun clampedAxis(value: Float, content: Float, viewport: Float): Float {
+private fun clampedAxis(value: Float, content: Float, viewport: Float, margin: Float): Float {
     if (content <= viewport) return 0f
-    val limit = (content - viewport) / 2f
+    val limit = (content - viewport) / 2f + margin
     return value.coerceIn(-limit, limit)
 }

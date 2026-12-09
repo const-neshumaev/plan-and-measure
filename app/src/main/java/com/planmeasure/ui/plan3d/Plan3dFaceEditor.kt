@@ -128,7 +128,11 @@ internal fun Plan3dFaceEditor(
 
     fun formatDimension(opening: Plan3dOpening, dimension: Plan3dOpeningDimension): String {
         val rect = Plan3dGeometry.rect(opening, face.lengthMm, face.heightMm)
-        val millimeters = Plan3dOpeningDimensions.displayedMm(rect, dimension) ?: return ""
+        val millimeters = if (dimension.isSide) {
+            Plan3dOpeningDimensions.measuredMm(rect, dimension)
+        } else {
+            Plan3dOpeningDimensions.displayedMm(rect, dimension)
+        } ?: return ""
         return Length.format(millimeters.toString(), document.unit)
     }
 
@@ -248,6 +252,17 @@ internal fun Plan3dFaceEditor(
                     Plan3dOpeningDimensions.deviationMm(rect, editing)
                         ?.let { "${Length.format(it.toString(), document.unit)} $unitLabel" }
                 }
+                // An unmeasured side opens empty, like an unmeasured wall on a plan; the drawn
+                // side is only a grey placeholder, not a value that would become a measurement.
+                val drawnMm = selectedRect
+                    ?.takeIf { editing.isSide && stored == null }
+                    ?.let { Plan3dOpeningDimensions.referenceMm(it, editing) }
+                val placeholder = drawnMm?.let {
+                    stringResource(
+                        R.string.plan3d_dimension_drawn_hint,
+                        Length.format(it.toString(), document.unit),
+                    )
+                }
                 PlanDimensionCardOverlay(
                     anchor = dimensionAnchor,
                     canvasSize = canvasSize,
@@ -257,6 +272,7 @@ internal fun Plan3dFaceEditor(
                     hasSavedDimension = stored != null,
                     connected = connected,
                     deviation = deviation,
+                    placeholder = placeholder,
                     onValueChange = { dimensionDraft = it },
                     onDone = {
                         commitDimension()
@@ -265,12 +281,15 @@ internal fun Plan3dFaceEditor(
                     onDelete = {
                         if (editing.isSide) {
                             viewModel.removeOpeningDimension(selected.id, editing)
+                            // The card stays open; clearing the draft keeps closing it from
+                            // writing the removed measurement back.
+                            dimensionDraft = ""
                         }
                     },
                     onClose = { commitDimension() },
                     titleRes = R.string.plan3d_dimension_title,
                     valueLabelRes = editing.labelRes(),
-                    autoFocus = !connected,
+                    autoFocus = !connected && stored == null,
                 )
             }
             if (showHints) {

@@ -47,14 +47,52 @@ class Plan3dDimensionLayoutTest {
         assertTrue(offset.leader)
         assertEquals(px(0.0), offset.startXPx, TOLERANCE)
         assertEquals(px(1000.0), offset.endXPx, TOLERANCE)
+        assertEquals(px(1800.0), offset.startYPx, TOLERANCE)
         assertEquals(px(500.0), offset.label.centerXPx, TOLERANCE)
 
         val sill = figures.getValue(Plan3dOpeningDimension.SILL)
         assertTrue(sill.leader)
-        assertEquals(px(820.0), sill.startXPx, TOLERANCE)
-        assertEquals(px(820.0) - LABEL_GAP - LABEL_WIDTH, sill.label.leftPx, TOLERANCE)
+        assertEquals(px(1000.0), sill.startXPx, TOLERANCE)
+        assertEquals(px(1000.0) - LABEL_GAP - LABEL_WIDTH, sill.label.leftPx, TOLERANCE)
         assertEquals(px(1800.0), sill.startYPx, TOLERANCE)
         assertEquals(px(FACE_HEIGHT_MM), sill.endYPx, TOLERANCE)
+    }
+
+    @Test
+    fun bindingsMeetTheBottomStartCorner() {
+        val figures = figures(includeBindings = true)
+
+        val offset = figures.getValue(Plan3dOpeningDimension.OFFSET)
+        val sill = figures.getValue(Plan3dOpeningDimension.SILL)
+        assertEquals(px(1800.0), offset.startYPx, TOLERANCE)
+        assertEquals(px(1800.0), offset.endYPx, TOLERANCE)
+        assertEquals(px(1000.0), offset.endXPx, TOLERANCE)
+        assertEquals(px(1000.0), sill.startXPx, TOLERANCE)
+        assertEquals(px(1800.0), sill.startYPx, TOLERANCE)
+    }
+
+    @Test
+    fun onlyMeasuredSidesGetLabels() {
+        val figures = figures(measuredSides = setOf(Plan3dOpeningDimension.TOP))
+
+        assertTrue(Plan3dOpeningDimension.TOP in figures)
+        assertTrue(Plan3dOpeningDimension.BOTTOM !in figures)
+        assertTrue(Plan3dOpeningDimension.LEFT !in figures)
+        assertTrue(Plan3dOpeningDimension.RIGHT !in figures)
+    }
+
+    @Test
+    fun unmeasuredSidesBecomeEmptyMarkersWhenAsked() {
+        val figures = figures(
+            measuredSides = emptySet(),
+            showUnmeasured = true,
+        )
+
+        Plan3dOpeningDimensions.sides.forEach { dimension ->
+            val figure = figures.getValue(dimension)
+            assertTrue(figure.placeholder)
+            assertEquals(MARKER_WIDTH, figure.label.widthPx, TOLERANCE)
+        }
     }
 
     @Test
@@ -135,7 +173,7 @@ class Plan3dDimensionLayoutTest {
 
         val sill = figures(includeBindings = true, mirrored = true)
             .getValue(Plan3dOpeningDimension.SILL)
-        assertEquals(px(3180.0), sill.startXPx, TOLERANCE)
+        assertEquals(px(3000.0), sill.startXPx, TOLERANCE)
         assertTrue(sill.label.leftPx > sill.startXPx)
     }
 
@@ -154,11 +192,13 @@ class Plan3dDimensionLayoutTest {
             scalePxPerMm = SCALE,
             originXPx = 0f,
             originYPx = 0f,
-            gapPx = GAP,
             labelGapPx = LABEL_GAP,
             canvasWidthPx = CANVAS_WIDTH,
             canvasHeightPx = CANVAS_HEIGHT,
             includeBindings = true,
+            measuredSides = Plan3dOpeningDimensions.sides.toSet(),
+            showUnmeasured = false,
+            placeholderSize = Plan3dLabelSize(MARKER_WIDTH, MARKER_WIDTH),
             sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
         )
 
@@ -171,6 +211,29 @@ class Plan3dDimensionLayoutTest {
     }
 
     @Test
+    fun anOpeningPannedOutOfViewShowsNoLabels() {
+        val figures = Plan3dDimensionLayout.figures(
+            box = box(),
+            faceLengthMm = FACE_LENGTH_MM,
+            faceHeightMm = FACE_HEIGHT_MM,
+            mirrored = false,
+            scalePxPerMm = SCALE,
+            originXPx = -3000f,
+            originYPx = 0f,
+            labelGapPx = LABEL_GAP,
+            canvasWidthPx = CANVAS_WIDTH,
+            canvasHeightPx = CANVAS_HEIGHT,
+            includeBindings = true,
+            measuredSides = Plan3dOpeningDimensions.sides.toSet(),
+            showUnmeasured = false,
+            placeholderSize = Plan3dLabelSize(MARKER_WIDTH, MARKER_WIDTH),
+            sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
+        )
+
+        assertTrue(figures.isEmpty())
+    }
+
+    @Test
     fun aZeroScaleDrawsNothing() {
         val figures = Plan3dDimensionLayout.figures(
             box = Plan3dOpeningBox(0.0, 0.0, 1000.0, 1000.0),
@@ -180,11 +243,13 @@ class Plan3dDimensionLayoutTest {
             scalePxPerMm = 0f,
             originXPx = 0f,
             originYPx = 0f,
-            gapPx = GAP,
             labelGapPx = LABEL_GAP,
             canvasWidthPx = CANVAS_WIDTH,
             canvasHeightPx = CANVAS_HEIGHT,
             includeBindings = true,
+            measuredSides = Plan3dOpeningDimensions.sides.toSet(),
+            showUnmeasured = false,
+            placeholderSize = Plan3dLabelSize(MARKER_WIDTH, MARKER_WIDTH),
             sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
         )
 
@@ -194,6 +259,8 @@ class Plan3dDimensionLayoutTest {
     private fun figures(
         mirrored: Boolean = false,
         includeBindings: Boolean = false,
+        measuredSides: Set<Plan3dOpeningDimension> = Plan3dOpeningDimensions.sides.toSet(),
+        showUnmeasured: Boolean = false,
     ): Map<Plan3dOpeningDimension, Plan3dDimensionFigure> = Plan3dDimensionLayout.figures(
         box = box(),
         faceLengthMm = FACE_LENGTH_MM,
@@ -202,11 +269,13 @@ class Plan3dDimensionLayoutTest {
         scalePxPerMm = SCALE,
         originXPx = 0f,
         originYPx = 0f,
-        gapPx = GAP,
         labelGapPx = LABEL_GAP,
         canvasWidthPx = CANVAS_WIDTH,
         canvasHeightPx = CANVAS_HEIGHT,
         includeBindings = includeBindings,
+        measuredSides = measuredSides,
+        showUnmeasured = showUnmeasured,
+        placeholderSize = Plan3dLabelSize(MARKER_WIDTH, MARKER_WIDTH),
         sizeOf = { Plan3dLabelSize(LABEL_WIDTH, LABEL_HEIGHT) },
     )
 
@@ -238,12 +307,12 @@ class Plan3dDimensionLayoutTest {
         const val FACE_LENGTH_MM = 4000.0
         const val FACE_HEIGHT_MM = 2700.0
         const val SCALE = 0.1f
-        const val GAP = 18f
         const val LABEL_GAP = 2f
         const val CANVAS_WIDTH = 500f
         const val CANVAS_HEIGHT = 300f
         const val LABEL_WIDTH = 40f
         const val LABEL_HEIGHT = 10f
+        const val MARKER_WIDTH = 12f
         const val EDGE_TOLERANCE = 5f
         const val TOLERANCE = 1e-3f
     }

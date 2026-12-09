@@ -555,9 +555,11 @@
     <string name="plan3d_opening_hint">Tap an opening to edit it</string>
     <string name="plan3d_add_opening_hint">Add windows and doors to this wall</string>
     <string name="plan3d_add_mode_hint">Drag on the wall to draw an opening, or tap to place the default size</string>
-    <string name="plan3d_opening_gesture_hint">Drag the opening to move it; drag a corner to resize; tap an edge or a size to set it</string>
+    <string name="plan3d_opening_gesture_hint">Drag the opening to move it; drag a corner to resize; tap an edge or an empty marker to set its size</string>
     <string name="plan3d_dimension_title">Opening dimension</string>
     <string name="plan3d_opening_values">Values</string>
+    <string name="plan3d_dimension_drawn_hint">drawing: %1$s</string>
+    <string name="plan3d_opening_sides_hint">Leave a side empty if it has not been measured.</string>
     <string name="plan3d_opening_overlap">Openings overlap</string>
     <string name="plan3d_calculations">Areas</string>
     <string name="plan3d_calculation_walls">Walls</string>

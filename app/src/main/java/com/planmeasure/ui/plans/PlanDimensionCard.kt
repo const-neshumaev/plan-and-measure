@@ -126,6 +126,9 @@ internal fun dimensionCardOffset(
  *
  * [autoFocus] opens the keyboard on the first composition. It is on by default for a new dimension
  * typed without a device, and can be turned on or off by a caller whose value always exists.
+ *
+ * [placeholder] replaces the generic value hint; an unmeasured 3D side uses it to show the size of
+ * the drawn side without turning that number into a measurement.
  */
 @Composable
 internal fun PlanDimensionCard(
@@ -143,6 +146,7 @@ internal fun PlanDimensionCard(
     titleRes: Int = R.string.plan_dimension_title,
     valueLabelRes: Int = R.string.plan_dimension_value,
     autoFocus: Boolean = !connected && !hasSavedDimension,
+    placeholder: String? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
 
@@ -193,7 +197,7 @@ internal fun PlanDimensionCard(
                 unit = unit,
                 onValueChange = onValueChange,
                 label = stringResource(valueLabelRes),
-                placeholder = stringResource(R.string.measurement_value_hint),
+                placeholder = placeholder ?: stringResource(R.string.measurement_value_hint),
                 modifier = Modifier
                     .padding(end = 4.dp)
                     .focusRequester(focusRequester),
@@ -250,6 +254,7 @@ internal fun PlanDimensionCardOverlay(
     titleRes: Int = R.string.plan_dimension_title,
     valueLabelRes: Int = R.string.plan_dimension_value,
     autoFocus: Boolean = !connected && !hasSavedDimension,
+    placeholder: String? = null,
 ) {
     val density = LocalDensity.current
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -281,6 +286,7 @@ internal fun PlanDimensionCardOverlay(
         titleRes = titleRes,
         valueLabelRes = valueLabelRes,
         autoFocus = autoFocus,
+        placeholder = placeholder,
         modifier = Modifier
             .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
             .onSizeChanged { cardSize = it },
