@@ -67,3 +67,5 @@ ADR не нужен для багфиксов, переименований, л�
 | [0038](0038-export-plan3d-as-isometric-sheet.md) | Экспортировать 3D-план изометрическим листом | Accepted — 3D-планы вошли в проекты по 0039 | 2026-11-29 |
 | [0039](0039-plan3d-as-project-object.md) | Подключить 3D-планы к дереву проекта | Accepted | 2026-11-29 |
 | [0040](0040-render-plan3d-with-depth-buffer.md) | Решать перекрытие 3D-плана буфером глубины | Accepted | 2026-12-08 |
+| [0042](0042-share-plan-dimension-when-splitting-an-edge.md) | Делить размер плана между половинами ребра | Accepted — уточняет 0010 | 2026-12-09 |
+| [0043](0043-merge-collinear-plan-edges.md) | Объединять две коллинеарные грани плана | Accepted | 2026-12-09 |

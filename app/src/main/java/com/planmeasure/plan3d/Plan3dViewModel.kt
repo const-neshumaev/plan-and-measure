@@ -301,6 +301,57 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * Joins the two base edges meeting at [nodeId] when that keeps the model measurable and its
+     * openings attached.
+     *
+     * An opening belongs to a wall that would stop existing, so the user has to remove it first.
+     * A raised model needs a scale: merging a measured half with an unmeasured one drops the
+     * dimension, and if it was the only one the walls would collapse. Both refusals are reported
+     * instead of changing the model silently.
+     */
+    fun mergeBaseEdges(nodeId: String) {
+        val current = _openPlan.value ?: return
+        val candidate = PlanEditing.mergeCandidate(current.base, nodeId)
+        if (candidate == null) {
+            report(R.string.plan3d_error_merge_refused)
+            return
+        }
+        if (current.openings.any {
+                it.edgeId == candidate.keptEdgeId || it.edgeId == candidate.removedEdgeId
+            }
+        ) {
+            report(R.string.plan3d_error_merge_opening)
+            return
+        }
+        val updated = PlanEditing.mergeEdgesAtNode(current.base, nodeId)
+        if (updated === current.base) return
+        if (current.isRaised && updated.mmPerUnit == null) {
+            report(R.string.plan3d_error_merge_scale)
+            return
+        }
+        // A wall calculation that selected the removed half must keep measuring the whole wall.
+        val calculations = current.calculations.map { calculation ->
+            if (candidate.removedEdgeId !in calculation.edgeIds) {
+                calculation
+            } else {
+                calculation.copy(
+                    edgeIds = calculation.edgeIds
+                        .map { if (it == candidate.removedEdgeId) candidate.keptEdgeId else it }
+                        .distinct(),
+                )
+            }
+        }
+        val now = System.currentTimeMillis()
+        commit(
+            current.copy(
+                base = updated.copy(updatedAt = now),
+                calculations = calculations,
+                updatedAt = now,
+            ),
+        )
+    }
+
     fun alignBaseEdge(edgeId: String, axis: PlanAxis) {
         val current = _openPlan.value ?: return
         commitBase(PlanEditing.alignEdge(current.base, edgeId, axis))

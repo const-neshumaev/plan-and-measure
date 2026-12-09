@@ -285,14 +285,29 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Inserts a node on [edgeId] at [at], splitting the edge into two independent edges.
      *
-     * The split is a normal undoable change, so undoing it brings back the edge and the dimension
-     * the split removed. The warning about the lost dimension belongs to the screen: it knows
-     * whether the picked edge carries one before asking for the split.
+     * A dimension is shared between the halves in proportion to their lengths (ADR 0042). The
+     * split is a normal undoable change.
      */
     fun splitEdge(edgeId: String, at: PlanPoint) {
         val current = _openPlan.value ?: return
         val updated = PlanEditing.splitEdge(current, edgeId, at, ::newId)
         if (updated === current) return
+        commit(updated.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    /**
+     * Joins the two edges meeting at [nodeId] into one when they form a straight line.
+     *
+     * The change is one undo step. A node that cannot be merged reports why instead of leaving the
+     * user wondering whether the long press was noticed.
+     */
+    fun mergeEdgesAtNode(nodeId: String) {
+        val current = _openPlan.value ?: return
+        val updated = PlanEditing.mergeEdgesAtNode(current, nodeId)
+        if (updated === current) {
+            report(R.string.plan_merge_refused)
+            return
+        }
         commit(updated.copy(updatedAt = System.currentTimeMillis()))
     }
 

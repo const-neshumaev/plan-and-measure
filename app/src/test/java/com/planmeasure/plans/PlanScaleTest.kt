@@ -150,7 +150,9 @@ class PlanScaleTest {
         val split = PlanEditing.splitEdge(measured, first.id, middleOf(measured, first.id), idFactory())
 
         assertEquals(1000.0, split.mmPerUnit ?: 0.0, 1e-9)
-        assertNull(split.scaleEdgeId)
+        // The first half keeps the id of the scale edge and its share of the dimension, so the
+        // ratio stays the same and the scale survives the split (ADR 0042).
+        assertEquals(first.id, split.scaleEdgeId)
     }
 
     @Test

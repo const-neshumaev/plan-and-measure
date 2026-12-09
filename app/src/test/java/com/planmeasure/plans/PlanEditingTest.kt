@@ -561,7 +561,39 @@ class PlanEditingTest {
     }
 
     @Test
-    fun splitEdgeRemovesDimensionFromBothHalves() {
+    fun splitEdgeSharesDimensionBetweenHalves() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 2.0)
+        val edge = plan.edges.single()
+        val dimension = PlanDimension(
+            valueMm = "3200",
+            source = MeasurementSource.MANUAL,
+            updatedAt = 2_000L,
+        )
+        val annotated = PlanEditing.setDimension(plan, edge.id, dimension)
+
+        val start = requireNotNull(positionOf(annotated, edge.startNodeId))
+        val end = requireNotNull(positionOf(annotated, edge.endNodeId))
+        val point = PlanPoint(
+            x = start.x + (end.x - start.x) / 3.0,
+            y = start.y + (end.y - start.y) / 3.0,
+        )
+
+        val split = PlanEditing.splitEdge(annotated, edge.id, point, ids)
+
+        val first = split.edges.first { it.id == edge.id }
+        val second = split.edges.first { it.id != edge.id }
+        // The first third of 3200 is rounded to whole millimeters, the second takes the rest.
+        assertEquals("1067", first.dimension?.valueMm)
+        assertEquals("2133", second.dimension?.valueMm)
+        assertEquals("3200", (first.dimension!!.valueMm.toBigDecimal() +
+            second.dimension!!.valueMm.toBigDecimal()).toPlainString())
+        assertEquals(MeasurementSource.MANUAL, first.dimension?.source)
+        assertEquals(2_000L, first.dimension?.updatedAt)
+        assertEquals(dimension.source, second.dimension?.source)
+    }
+
+    @Test
+    fun splitEdgeKeepsThePlanScale() {
         val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 2.0)
         val edge = plan.edges.single()
         val annotated = PlanEditing.setDimension(
@@ -573,15 +605,254 @@ class PlanEditingTest {
                 updatedAt = 2_000L,
             ),
         )
+        val scale = requireNotNull(annotated.mmPerUnit)
 
         val start = requireNotNull(positionOf(annotated, edge.startNodeId))
         val end = requireNotNull(positionOf(annotated, edge.endNodeId))
-        val middle = PlanPoint((start.x + end.x) / 2, (start.y + end.y) / 2)
+        val split = PlanEditing.splitEdge(
+            annotated,
+            edge.id,
+            PlanPoint((start.x + end.x) / 2.0, (start.y + end.y) / 2.0),
+            ids,
+        )
 
-        val split = PlanEditing.splitEdge(annotated, edge.id, middle, ids)
+        assertEquals(scale, requireNotNull(split.mmPerUnit), 1e-9)
+        assertEquals(edge.id, split.scaleEdgeId)
+        assertTrue(split.edges.all { it.dimension != null })
+    }
+
+    @Test
+    fun splitEdgeDropsAnUnreadableDimension() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 2.0)
+        val edge = plan.edges.single()
+        val annotated = PlanEditing.setDimension(
+            document = plan,
+            edgeId = edge.id,
+            dimension = PlanDimension(
+                valueMm = "unknown",
+                source = MeasurementSource.MANUAL,
+                updatedAt = 2_000L,
+            ),
+        )
+
+        val start = requireNotNull(positionOf(annotated, edge.startNodeId))
+        val end = requireNotNull(positionOf(annotated, edge.endNodeId))
+        val split = PlanEditing.splitEdge(
+            annotated,
+            edge.id,
+            PlanPoint((start.x + end.x) / 2.0, (start.y + end.y) / 2.0),
+            ids,
+        )
 
         assertEquals(2, split.edgeCount)
         assertTrue(split.edges.all { it.dimension == null })
+    }
+
+    @Test
+    fun mergeEdgesAtNodeJoinsCollinearWalls() {
+        val plan = collinearPair()
+
+        val candidate = PlanEditing.mergeCandidate(plan, "b")
+        assertEquals(PlanEditing.PlanEdgeMerge(keptEdgeId = "e1", removedEdgeId = "e2"), candidate)
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        assertEquals(1, merged.edgeCount)
+        assertEquals(listOf("a", "c"), merged.nodes.map { it.id })
+        val edge = merged.edges.single()
+        assertEquals("e1", edge.id)
+        assertEquals("a", edge.startNodeId)
+        assertEquals("c", edge.endNodeId)
+        assertNull(edge.dimension)
+        assertFalse(merged.contours.single().isClosed)
+    }
+
+    @Test
+    fun mergeSumsTwoDimensions() {
+        val plan = collinearPair(
+            firstDimension = PlanDimension(
+                valueMm = "2000.5",
+                source = MeasurementSource.MANUAL,
+                updatedAt = 1_000L,
+            ),
+            secondDimension = PlanDimension(
+                valueMm = "3000",
+                source = MeasurementSource.RANGFINDER,
+                updatedAt = 2_000L,
+            ),
+        )
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        val dimension = requireNotNull(merged.edges.single().dimension)
+        assertEquals("5000.5", dimension.valueMm)
+        assertEquals(MeasurementSource.RANGFINDER, dimension.source)
+        assertEquals(2_000L, dimension.updatedAt)
+    }
+
+    @Test
+    fun mergeDropsDimensionWhenOnlyOneHalfWasMeasured() {
+        val plan = collinearPair(
+            firstDimension = PlanDimension(
+                valueMm = "2000",
+                source = MeasurementSource.MANUAL,
+                updatedAt = 1_000L,
+            ),
+        )
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        assertNull(merged.edges.single().dimension)
+    }
+
+    @Test
+    fun mergeRefusesBentWalls() {
+        val plan = collinearPair().let { pair ->
+            pair.copy(nodes = pair.nodes.map { if (it.id == "b") it.copy(y = 1.0) else it })
+        }
+
+        assertNull(PlanEditing.mergeCandidate(plan, "b"))
+        assertSame(plan, PlanEditing.mergeEdgesAtNode(plan, "b"))
+    }
+
+    @Test
+    fun mergeRefusesANodeWithThreeWalls() {
+        val plan = PlanDocument(
+            id = PLAN_ID,
+            name = "Room",
+            createdAt = 1_000L,
+            nodes = listOf(
+                PlanNode("a", 0.0, 0.0),
+                PlanNode("b", 4.0, 0.0),
+                PlanNode("c", 8.0, 0.0),
+                PlanNode("d", 4.0, 3.0),
+            ),
+            contours = listOf(
+                PlanContour(
+                    "c1",
+                    listOf(
+                        PlanEdge("e1", "a", "b"),
+                        PlanEdge("e2", "b", "c"),
+                        PlanEdge("e3", "b", "d"),
+                    ),
+                ),
+            ),
+        )
+
+        assertNull(PlanEditing.mergeCandidate(plan, "b"))
+        assertSame(plan, PlanEditing.mergeEdgesAtNode(plan, "b"))
+    }
+
+    @Test
+    fun mergeRefusesEdgesOfDifferentContours() {
+        val plan = PlanDocument(
+            id = PLAN_ID,
+            name = "Room",
+            createdAt = 1_000L,
+            nodes = listOf(
+                PlanNode("a", 0.0, 0.0),
+                PlanNode("b", 4.0, 0.0),
+                PlanNode("c", 8.0, 0.0),
+            ),
+            contours = listOf(
+                PlanContour("c1", listOf(PlanEdge("e1", "a", "b"))),
+                PlanContour("c2", listOf(PlanEdge("e2", "b", "c"))),
+            ),
+        )
+
+        assertNull(PlanEditing.mergeCandidate(plan, "b"))
+        assertSame(plan, PlanEditing.mergeEdgesAtNode(plan, "b"))
+    }
+
+    @Test
+    fun mergeAtTheSeamOfAClosedContour() {
+        val plan = PlanDocument(
+            id = PLAN_ID,
+            name = "Room",
+            createdAt = 1_000L,
+            nodes = listOf(
+                PlanNode("a", 2.0, 0.0),
+                PlanNode("b", 0.0, 0.0),
+                PlanNode("c", 0.0, 4.0),
+                PlanNode("d", 5.0, 4.0),
+                PlanNode("e", 5.0, 0.0),
+            ),
+            contours = listOf(
+                PlanContour(
+                    "c1",
+                    listOf(
+                        PlanEdge("e1", "a", "b"),
+                        PlanEdge("e2", "b", "c"),
+                        PlanEdge("e3", "c", "d"),
+                        PlanEdge("e4", "d", "e"),
+                        PlanEdge("e5", "e", "a"),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(plan.contours.single().isClosed)
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "a")
+
+        assertEquals(4, merged.edgeCount)
+        assertEquals(4, merged.nodes.size)
+        assertTrue(merged.contours.single().isClosed)
+        assertEquals(listOf("e5", "e2", "e3", "e4"), merged.contours.single().edges.map { it.id })
+        val joined = merged.edges.first { it.id == "e5" }
+        assertEquals("e", joined.startNodeId)
+        assertEquals("b", joined.endNodeId)
+    }
+
+    @Test
+    fun mergeRemapsCalculationsToTheSurvivingEdge() {
+        val plan = collinearPair().copy(
+            calculations = listOf(
+                PlanCalculation(
+                    id = "calc",
+                    name = "Walls",
+                    kind = PlanCalculationKind.LENGTH,
+                    edgeIds = listOf("e1", "e2"),
+                    createdAt = 1_000L,
+                ),
+            ),
+        )
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        assertEquals(listOf("e1"), merged.calculations.single().edgeIds)
+    }
+
+    @Test
+    fun mergeMovesTheScaleFromTheRemovedEdge() {
+        val plan = collinearPair(
+            firstDimension = PlanDimension("2000", MeasurementSource.MANUAL, 1_000L),
+            secondDimension = PlanDimension("3000", MeasurementSource.MANUAL, 2_000L),
+        ).copy(mmPerUnit = 500.0, scaleEdgeId = "e2")
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        assertEquals("e1", merged.scaleEdgeId)
+        assertEquals(500.0, requireNotNull(merged.mmPerUnit), 1e-9)
+    }
+
+    @Test
+    fun mergeDropsTheScaleWithTheLastDimension() {
+        val plan = collinearPair(
+            firstDimension = PlanDimension("2000", MeasurementSource.MANUAL, 1_000L),
+        ).copy(mmPerUnit = 500.0, scaleEdgeId = "e1")
+
+        val merged = PlanEditing.mergeEdgesAtNode(plan, "b")
+
+        assertNull(merged.mmPerUnit)
+        assertNull(merged.scaleEdgeId)
+    }
+
+    @Test
+    fun mergeIgnoresUnknownNode() {
+        val plan = collinearPair()
+
+        assertSame(plan, PlanEditing.mergeEdgesAtNode(plan, "missing"))
+        assertNull(PlanEditing.mergeCandidate(plan, "missing"))
     }
 
     @Test
@@ -711,6 +982,29 @@ class PlanEditingTest {
         // Aligning shortens the slanted wall, so the value no longer matches the drawing.
         assertTrue(PlanScale.isMismatched(aligned, edge.id))
     }
+
+    private fun collinearPair(
+        firstDimension: PlanDimension? = null,
+        secondDimension: PlanDimension? = null,
+    ) = PlanDocument(
+        id = PLAN_ID,
+        name = "Room",
+        createdAt = 1_000L,
+        nodes = listOf(
+            PlanNode(id = "a", x = 0.0, y = 0.0),
+            PlanNode(id = "b", x = 4.0, y = 0.0),
+            PlanNode(id = "c", x = 10.0, y = 0.0),
+        ),
+        contours = listOf(
+            PlanContour(
+                id = "c1",
+                edges = listOf(
+                    PlanEdge("e1", "a", "b", firstDimension),
+                    PlanEdge("e2", "b", "c", secondDimension),
+                ),
+            ),
+        ),
+    )
 
     private fun segment(
         plan: PlanDocument,

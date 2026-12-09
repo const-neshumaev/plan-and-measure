@@ -55,10 +55,8 @@ import com.planmeasure.export.ExportComposer
 import com.planmeasure.export.ExportScope
 import com.planmeasure.plans.PlanAxis
 import com.planmeasure.plans.PlanCalculationKind
-import com.planmeasure.plans.PlanDimension
 import com.planmeasure.plans.PlanDocument
 import com.planmeasure.plans.PlanEditing
-import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanRectify
 import com.planmeasure.plans.PlanScale
 import com.planmeasure.plans.PlansViewModel
@@ -113,7 +111,6 @@ fun PlanEditorScreen(
     var showRename by rememberSaveable { mutableStateOf(false) }
     var showClear by rememberSaveable { mutableStateOf(false) }
     var showDelete by rememberSaveable { mutableStateOf(false) }
-    var pendingSplit by remember { mutableStateOf<PendingEdgeSplit?>(null) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var calculationsOpen by rememberSaveable { mutableStateOf(false) }
     // The measurement mode is temporary: it replaces the drawing tools only while the user picks
@@ -237,16 +234,8 @@ fun PlanEditorScreen(
         }
     }
 
-    // Splitting a measured wall drops its dimension: the wall it described stops existing. The
-    // user confirms the loss first; the split itself is one undo step, so undo restores both.
-    val splitEdge: (edgeId: String, at: PlanPoint) -> Unit = { id, at ->
-        val dimension = plan.edges.firstOrNull { it.id == id }?.dimension
-        if (dimension != null && PlanEditing.canSplitEdge(plan, id, at)) {
-            pendingSplit = PendingEdgeSplit(id, at, dimension)
-        } else {
-            viewModel.splitEdge(id, at)
-        }
-    }
+    // A tap on the selected wall inserts a point and splits it. A measured wall keeps its value
+    // split between the halves, so there is nothing to confirm (ADR 0042).
 
     // A reading goes only to the wall whose card is open: pointing the device at another wall
     // while the card is closed must not silently rewrite a dimension (ADR 0008).
@@ -641,7 +630,8 @@ fun PlanEditorScreen(
                     onMoveNode = viewModel::moveNode,
                     onMoveEdge = viewModel::moveEdge,
                     onSelectEdge = selectEdge,
-                    onSplitEdge = splitEdge,
+                    onSplitEdge = viewModel::splitEdge,
+                    onLongPressNode = viewModel::mergeEdgesAtNode,
                     selectedEdgeId = selectedEdge?.id,
                     calculationMode = calculationMode,
                     calculationEdgeIds = calculationEdgeIds,
@@ -950,38 +940,7 @@ fun PlanEditorScreen(
         )
     }
 
-    pendingSplit?.let { split ->
-        val dimension = "${Length.format(split.dimension.valueMm, plan.unit)} " +
-            stringResource(plan.unit.labelRes())
-        AlertDialog(
-            onDismissRequest = { pendingSplit = null },
-            title = { Text(stringResource(R.string.plan_split_title)) },
-            text = { Text(stringResource(R.string.plan_split_text, dimension)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingSplit = null
-                        viewModel.splitEdge(split.edgeId, split.at)
-                    },
-                ) {
-                    Text(stringResource(R.string.plan_split_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingSplit = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
 }
-
-/** Point insertion waiting for the user to confirm that the wall's dimension is removed. */
-private data class PendingEdgeSplit(
-    val edgeId: String,
-    val at: PlanPoint,
-    val dimension: PlanDimension,
-)
 
 /** Link status above the sheet; a reading is useful only while the rangefinder is connected. */
 @Composable

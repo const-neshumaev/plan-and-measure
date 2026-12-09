@@ -1,5 +1,10 @@
 package com.planmeasure.plans
 
+import com.planmeasure.units.Length
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -8,8 +13,9 @@ import kotlin.math.hypot
  * One drawing gesture adds one edge. The edge continues the contour that ends at its start node,
  * otherwise it starts a new contour. Ending an edge on the first node of a contour closes it.
  * Editing moves a node, which drags every edge that touches it, slides one edge as a whole,
- * removes one edge, or inserts a node on an edge and thus splits it into two independent edges.
- * Anything that leaves the sheet grows it, see [PlanGeometry.growWorldToFit].
+ * removes one edge, inserts a node on an edge and thus splits it into two independent edges, or
+ * joins two collinear edges back into one. Anything that leaves the sheet grows it, see
+ * [PlanGeometry.growWorldToFit].
  *
  * Dimensions are attached to edges and give the plan its scale: entering one reshapes the drawing
  * so that the measured wall becomes as long as it is in reality, see [PlanScale] and ADR 0012.
@@ -20,6 +26,14 @@ import kotlin.math.hypot
 enum class PlanAxis { HORIZONTAL, VERTICAL }
 
 object PlanEditing {
+
+    /**
+     * How far two walls may deviate from one straight line and still be joined.
+     *
+     * The value is the sine of the angle between them. It is deliberately tiny: only a node that
+     * was inserted into a wall qualifies, not a kink the user has not noticed.
+     */
+    private const val MERGE_COLLINEAR_TOLERANCE = 1e-9
 
     /**
      * Adds a segment from [from] to [to] snapped by [PlanGeometry].
@@ -249,11 +263,10 @@ object PlanEditing {
      * fractional. Snapping it to the grid would move the mark away from the touch and, on a
      * slanted wall, bend the wall itself (ADR 0010).
      *
-     * The first half keeps the id of the original edge, the second gets a new one. Both halves
-     * lose the dimension: after a split the wall the dimension described no longer exists, and
-     * moving the value to one half would silently turn "the wall is 3 m" into "a part of the wall
-     * is 3 m". The caller warns the user before calling this function; the split is one undo step,
-     * so undo restores the edge together with its dimension.
+     * The first half keeps the id of the original edge, the second gets a new one. A dimension is
+     * shared between the halves in proportion to their drawn lengths, so the values the user saw
+     * stay meaningful and always sum to the original one (ADR 0042). Both halves keep the source
+     * and the timestamp of the dimension. The split is one undo step.
      *
      * The sheet does not grow, because the new node lies inside the wall. A tap closer than
      * [PlanGeometry.MIN_SEGMENT] to an end is ignored: the stub would be invisible and impossible
@@ -268,13 +281,22 @@ object PlanEditing {
     ): PlanDocument {
         val split = edgeSplit(document, edgeId, at) ?: return document
         val edge = split.edge
+        val nodesById = document.nodes.associateBy { it.id }
+        val start = nodesById[edge.startNodeId] ?: return document
+        val end = nodesById[edge.endNodeId] ?: return document
+        val (firstDimension, secondDimension) = splitDimension(
+            dimension = edge.dimension,
+            firstLength = hypot(split.point.x - start.x, split.point.y - start.y),
+            totalLength = hypot(end.x - start.x, end.y - start.y),
+        )
 
         val node = PlanNode(id = newId(), x = split.point.x, y = split.point.y)
-        val first = edge.copy(endNodeId = node.id, dimension = null)
+        val first = edge.copy(endNodeId = node.id, dimension = firstDimension)
         val second = PlanEdge(
             id = newId(),
             startNodeId = node.id,
             endNodeId = edge.endNodeId,
+            dimension = secondDimension,
         )
 
         var replaced = false
@@ -306,10 +328,186 @@ object PlanEditing {
     }
 
     /**
+     * Shares [dimension] between the two halves of a wall in proportion to their drawn lengths.
+     *
+     * The first half is rounded to whole millimeters and the second takes the remainder, so the
+     * two values always sum to the original one exactly. Both halves keep the source and the
+     * timestamp, because the halves describe the same measurement (ADR 0042). Returns `null` for
+     * both when the value is unreadable or a half would round to zero.
+     */
+    private fun splitDimension(
+        dimension: PlanDimension?,
+        firstLength: Double,
+        totalLength: Double,
+    ): Pair<PlanDimension?, PlanDimension?> {
+        if (dimension == null) return null to null
+        val value = dimension.valueMm.toBigDecimalOrNull() ?: return null to null
+        if (value.signum() <= 0 || firstLength <= 0.0 || totalLength <= 0.0) return null to null
+        val ratio = BigDecimal.valueOf(firstLength).divide(
+            BigDecimal.valueOf(totalLength),
+            MathContext.DECIMAL64,
+        )
+        val firstValue = value.multiply(ratio).setScale(0, RoundingMode.HALF_UP)
+        val secondValue = value.subtract(firstValue)
+        if (firstValue.signum() <= 0 || secondValue.signum() <= 0) return null to null
+        return dimension.copy(valueMm = Length.canonical(firstValue)) to
+            dimension.copy(valueMm = Length.canonical(secondValue))
+    }
+
+    /** The two edges [mergeEdgesAtNode] joins and the identifier the merged edge keeps. */
+    data class PlanEdgeMerge(val keptEdgeId: String, val removedEdgeId: String)
+
+    /**
+     * Whether [mergeEdgesAtNode] would join the edges at [nodeId], and which edges those are.
+     *
+     * The screen uses this to explain a refusal: a node that joins more than two walls, edges of
+     * different contours, or two walls that are not collinear cannot be merged.
+     */
+    fun mergeCandidate(document: PlanDocument, nodeId: String): PlanEdgeMerge? {
+        val plan = mergePlan(document, nodeId) ?: return null
+        return PlanEdgeMerge(keptEdgeId = plan.keptEdgeId, removedEdgeId = plan.removedEdgeId)
+    }
+
+    /**
+     * Joins the two edges meeting at [nodeId] into one when they form a straight line, or returns
+     * the same instance when they do not.
+     *
+     * The merged edge keeps the id of the edge that ends at the node and spans both halves, so a
+     * wall calculation that selected either half still measures the whole wall. The node is
+     * dropped, a scale that pointed at the removed edge follows the merged one, and the contour
+     * order is rotated when the node was the seam of a closed contour.
+     *
+     * Dimensions are combined, not guessed: two readable values are summed exactly and the sum
+     * keeps the source and timestamp of the newer one; if only one half was measured, the merged
+     * edge has no dimension, because the measured part is not the whole wall (ADR 0043).
+     */
+    fun mergeEdgesAtNode(document: PlanDocument, nodeId: String): PlanDocument {
+        val plan = mergePlan(document, nodeId) ?: return document
+        val contours = document.contours.map { contour ->
+            if (contour.id == plan.contourId) contour.copy(edges = plan.edges) else contour
+        }
+        val scaleEdgeId = if (document.scaleEdgeId == plan.removedEdgeId) {
+            plan.keptEdgeId
+        } else {
+            document.scaleEdgeId
+        }
+        return document.copy(
+            contours = contours,
+            calculations = document.calculations.withMergedEdge(
+                keptEdgeId = plan.keptEdgeId,
+                removedEdgeId = plan.removedEdgeId,
+            ),
+            scaleEdgeId = scaleEdgeId,
+        )
+            .withoutUnusedNodes()
+            .let(PlanScale::normalize)
+    }
+
+    private data class MergePlan(
+        val contourId: String,
+        val edges: List<PlanEdge>,
+        val keptEdgeId: String,
+        val removedEdgeId: String,
+    )
+
+    private fun mergePlan(document: PlanDocument, nodeId: String): MergePlan? {
+        val node = document.nodes.firstOrNull { it.id == nodeId } ?: return null
+        val incident = document.contours.flatMap { contour ->
+            contour.edges.map { contour to it }
+        }.filter { (_, edge) ->
+            edge.startNodeId == nodeId || edge.endNodeId == nodeId
+        }
+        // A node with more than two walls is a junction: joining any pair would change the other
+        // walls, and two contours meeting at a node are not one straight wall either.
+        if (incident.size != 2) return null
+        val contour = incident.first().first
+        if (incident.any { it.first.id != contour.id }) return null
+
+        val incoming = incident.map { it.second }.firstOrNull {
+            it.endNodeId == nodeId && it.startNodeId != nodeId
+        } ?: return null
+        val outgoing = incident.map { it.second }.firstOrNull {
+            it.startNodeId == nodeId && it.endNodeId != nodeId
+        } ?: return null
+
+        // The seam of a closed contour is adjacent across the end of the list. Rotating that list
+        // lets the pair be replaced like any other and keeps the contour a proper chain.
+        val edges = if (
+            contour.edges.size >= 2 &&
+            contour.edges.last().endNodeId == nodeId &&
+            contour.edges.first().startNodeId == nodeId
+        ) {
+            listOf(contour.edges.last()) + contour.edges.dropLast(1)
+        } else {
+            contour.edges
+        }
+        val index = edges.indexOfFirst { it.id == incoming.id }
+        if (index < 0 || edges.getOrNull(index + 1)?.id != outgoing.id) return null
+
+        val nodesById = document.nodes.associateBy { it.id }
+        val startNode = nodesById[incoming.startNodeId] ?: return null
+        val endNode = nodesById[outgoing.endNodeId] ?: return null
+        if (!isStraightThrough(
+                start = PlanPoint(startNode.x, startNode.y),
+                middle = PlanPoint(node.x, node.y),
+                end = PlanPoint(endNode.x, endNode.y),
+            )
+        ) {
+            return null
+        }
+
+        val mergedEdge = PlanEdge(
+            id = incoming.id,
+            startNodeId = incoming.startNodeId,
+            endNodeId = outgoing.endNodeId,
+            dimension = mergedDimension(incoming.dimension, outgoing.dimension),
+        )
+        return MergePlan(
+            contourId = contour.id,
+            edges = edges.take(index) + mergedEdge + edges.drop(index + 2),
+            keptEdgeId = incoming.id,
+            removedEdgeId = outgoing.id,
+        )
+    }
+
+    /**
+     * Whether [middle] lies strictly inside the segment from [start] to [end] and runs along it.
+     *
+     * The tolerance is tiny on purpose: a node inserted into a wall stays on it to floating
+     * precision, while a wall that was moved, aligned or bent is not collinear and is not merged.
+     */
+    private fun isStraightThrough(start: PlanPoint, middle: PlanPoint, end: PlanPoint): Boolean {
+        val ax = middle.x - start.x
+        val ay = middle.y - start.y
+        val bx = end.x - middle.x
+        val by = end.y - middle.y
+        val firstLength = hypot(ax, ay)
+        val secondLength = hypot(bx, by)
+        if (firstLength <= 0.0 || secondLength <= 0.0) return false
+        if (ax * bx + ay * by <= 0.0) return false
+        val cross = ax * by - ay * bx
+        return abs(cross) <= MERGE_COLLINEAR_TOLERANCE * firstLength * secondLength
+    }
+
+    private fun mergedDimension(
+        first: PlanDimension?,
+        second: PlanDimension?,
+    ): PlanDimension? {
+        if (first == null || second == null) return null
+        val firstValue = first.valueMm.toBigDecimalOrNull() ?: return null
+        val secondValue = second.valueMm.toBigDecimalOrNull() ?: return null
+        val newer = if (second.updatedAt > first.updatedAt) second else first
+        return PlanDimension(
+            valueMm = Length.canonical(firstValue + secondValue),
+            source = newer.source,
+            updatedAt = maxOf(first.updatedAt, second.updatedAt),
+        )
+    }
+
+    /**
      * Whether [splitEdge] would change [document].
      *
-     * The screen asks this before warning about a dimension, so a tap too close to an end does not
-     * promise a split that is then silently ignored.
+     * A tap too close to an end does not promise a split that is then silently ignored.
      */
     fun canSplitEdge(document: PlanDocument, edgeId: String, at: PlanPoint): Boolean =
         edgeSplit(document, edgeId, at) != null
@@ -400,6 +598,22 @@ object PlanEditing {
     fun fitWorldToDrawing(document: PlanDocument): PlanDocument {
         val fitted = document.withWorldFittingDrawing()
         return if (fitted.mmPerUnit == null) fitted else fitted.withWorldTrimmedToDrawing()
+    }
+
+    /** Reattaches calculation references from a merged edge to the one that absorbed it. */
+    private fun List<PlanCalculation>.withMergedEdge(
+        keptEdgeId: String,
+        removedEdgeId: String,
+    ): List<PlanCalculation> = map { calculation ->
+        if (removedEdgeId !in calculation.edgeIds) {
+            calculation
+        } else {
+            calculation.copy(
+                edgeIds = calculation.edgeIds
+                    .map { if (it == removedEdgeId) keptEdgeId else it }
+                    .distinct(),
+            )
+        }
     }
 
     /** Keeps a length calculation total after one of its edges is split into two halves. */
