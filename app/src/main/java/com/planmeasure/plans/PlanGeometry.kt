@@ -48,6 +48,18 @@ object PlanWorld {
 /** End of a segment: the snapped point plus the existing node when the finger hit one. */
 data class SegmentSnap(val point: PlanPoint, val node: PlanNode?)
 
+/**
+ * Nearest edge under the finger and the point it should be attached to.
+ *
+ * [endpointNode] is set when the projection is closer than [PlanGeometry.MIN_SEGMENT] to an end: the
+ * edge cannot be split there, so the gesture joins the existing vertex instead.
+ */
+data class EdgeSnap(
+    val edge: PlanEdge,
+    val point: PlanPoint,
+    val endpointNode: PlanNode?,
+)
+
 /** New sheet size plus the shift of the drawing needed to fit it, see [PlanGeometry.growWorldToFit]. */
 data class WorldGrowth(val shift: PlanPoint, val size: PlanSize)
 
@@ -77,10 +89,22 @@ object PlanGeometry {
      */
     private const val ANGLE_MAGNET = Math.PI / 18
 
-    /** Start point of a gesture: an existing node under the finger, otherwise the grid. */
-    fun snapStart(nodes: List<PlanNode>, raw: PlanPoint, magnetRadius: Double): PlanPoint {
+    /**
+     * Start point of a gesture: an existing node under the finger, then an edge, otherwise the grid.
+     *
+     * [contours] is optional so that a caller without a drawing keeps the old node-or-grid rule;
+     * the editor passes them to show the same attachment that [PlanEditing.addSegment] will create.
+     */
+    fun snapStart(
+        nodes: List<PlanNode>,
+        raw: PlanPoint,
+        magnetRadius: Double,
+        contours: List<PlanContour> = emptyList(),
+    ): PlanPoint {
         val node = nearestNode(nodes, raw, magnetRadius)
-        return if (node != null) PlanPoint(node.x, node.y) else snapToGrid(raw)
+        if (node != null) return PlanPoint(node.x, node.y)
+        val edge = snapToEdge(nodes, contours, raw, magnetRadius)
+        return edge?.point ?: snapToGrid(raw)
     }
 
     /**
@@ -124,7 +148,9 @@ object PlanGeometry {
      * End of a segment started at [startPoint].
      *
      * An existing node around the finger wins over the grid, so contours can be joined and
-     * closed. Otherwise the end lands on a grid crossing: when the finger aims within
+     * closed. A finger near a wall snaps to its projection instead of the grid, so the segment can
+     * start or end on it; the editor passes the contours for that. Otherwise the end lands on a grid
+     * crossing: when the finger aims within
      * [ANGLE_MAGNET] of a multiple of 45° the edge is aligned exactly to that direction, so the
      * walls of a room come out straight without aiming; any other angle is kept as drawn, because
      * rooms have slanted walls too. Returns `null` when the result would be shorter than
@@ -135,26 +161,66 @@ object PlanGeometry {
         startPoint: PlanPoint,
         raw: PlanPoint,
         magnetRadius: Double,
+        contours: List<PlanContour> = emptyList(),
     ): SegmentSnap? {
         val magnet = nearestNode(nodes, raw, magnetRadius)
         if (magnet != null) {
             if (distance(startPoint, PlanPoint(magnet.x, magnet.y)) < MIN_SEGMENT) return null
             return SegmentSnap(PlanPoint(magnet.x, magnet.y), magnet)
         }
+        val edge = snapToEdge(nodes, contours, raw, magnetRadius)
+        if (edge != null) {
+            if (distance(startPoint, edge.point) < MIN_SEGMENT) return null
+            return SegmentSnap(edge.point, edge.endpointNode)
+        }
         val end = snapDirection(startPoint, raw) ?: return null
         return SegmentSnap(end, null)
+    }
+
+    /**
+     * Nearest edge to [raw] within [radius], or `null` when the finger is not near any edge.
+     *
+     * The projection is used as the attachment point, so a wall keeps its angle. A projection that
+     * would leave a stub shorter than [MIN_SEGMENT] is replaced by its nearer end: such an edge
+     * cannot be split, and joining the vertex is what the user sees under the finger.
+     */
+    fun snapToEdge(
+        nodes: List<PlanNode>,
+        contours: List<PlanContour>,
+        raw: PlanPoint,
+        radius: Double,
+        excludeEdgeIds: Set<String> = emptySet(),
+    ): EdgeSnap? {
+        if (radius <= 0.0 || contours.isEmpty()) return null
+        val edge = nearestEdge(nodes, contours, raw, radius, excludeEdgeIds) ?: return null
+        val projected = projectOnEdge(nodes, edge, raw) ?: return null
+        val nodesById = nodes.associateBy { it.id }
+        val start = nodesById[edge.startNodeId] ?: return null
+        val end = nodesById[edge.endNodeId] ?: return null
+        val startPoint = PlanPoint(start.x, start.y)
+        val endPoint = PlanPoint(end.x, end.y)
+        val startDistance = distance(startPoint, projected)
+        val endDistance = distance(endPoint, projected)
+        return if (startDistance < MIN_SEGMENT || endDistance < MIN_SEGMENT) {
+            val endpoint = if (startDistance <= endDistance) start else end
+            EdgeSnap(edge, PlanPoint(endpoint.x, endpoint.y), endpoint)
+        } else {
+            EdgeSnap(edge, projected, null)
+        }
     }
 
     /**
      * Target position of a dragged node, or `null` when the move is not allowed.
      *
      * A finger near another node lands exactly on it, just like the end of a drawn segment, so
-     * vertices can be joined in Edit as well as in Draw. Otherwise the node stays on the grid even
-     * when moved by hand: a plan that mixes exact grid crossings with finger coordinates of unknown
-     * precision cannot be read back reliably. A move that would collapse an incident edge into a
-     * point is refused, because the edge would lose its direction and could never be selected
-     * again. The sheet is not checked here: pulling a node past its border grows the sheet in
-     * [PlanEditing], which also keeps the drawing inside.
+     * vertices can be joined in Edit as well as in Draw. A finger near a wall snaps to its
+     * projection, so the moved node can split the wall and become its junction; edges incident to
+     * the moved node are skipped, because splitting one there would fold it into a loop. Otherwise
+     * the node stays on the grid even when moved by hand: a plan that mixes exact grid crossings
+     * with finger coordinates of unknown precision cannot be read back reliably. A move that would
+     * collapse an incident edge into a point is refused, because the edge would lose its direction
+     * and could never be selected again. The sheet is not checked here: pulling a node past its
+     * border grows the sheet in [PlanEditing], which also keeps the drawing inside.
      */
     fun snapNodeMove(
         nodes: List<PlanNode>,
@@ -162,9 +228,23 @@ object PlanGeometry {
         node: PlanNode,
         raw: PlanPoint,
         magnetRadius: Double = 0.0,
+        contours: List<PlanContour> = emptyList(),
     ): PlanPoint? {
         val magnet = nearestNode(nodes, raw, magnetRadius, excludeId = node.id)
-        val target = magnet?.let { PlanPoint(it.x, it.y) } ?: snapToGrid(raw)
+        // An edge that already ends at the dragged node cannot be split there: the moved node is its
+        // endpoint, so the second half would be a loop. Neighbouring walls are out of the magnet.
+        val incident = edges
+            .filter { it.startNodeId == node.id || it.endNodeId == node.id }
+            .map { it.id }
+            .toSet()
+        val edge = if (magnet == null) {
+            snapToEdge(nodes, contours, raw, magnetRadius, excludeEdgeIds = incident)
+        } else {
+            null
+        }
+        val target = magnet?.let { PlanPoint(it.x, it.y) }
+            ?: edge?.point
+            ?: snapToGrid(raw)
         val targetNode = magnet ?: nodeAt(nodes, target, excludeId = node.id)
         if (targetNode != null && !canWeldNodes(edges, node.id, targetNode.id)) return null
 
@@ -340,12 +420,14 @@ object PlanGeometry {
         contours: List<PlanContour>,
         point: PlanPoint,
         tolerance: Double,
+        excludeEdgeIds: Set<String> = emptySet(),
     ): PlanEdge? {
         val nodesById = nodes.associateBy { it.id }
         var best: PlanEdge? = null
         var bestDistance = tolerance
         contours.forEach { contour ->
             contour.edges.forEach { edge ->
+                if (edge.id in excludeEdgeIds) return@forEach
                 val start = nodesById[edge.startNodeId] ?: return@forEach
                 val end = nodesById[edge.endNodeId] ?: return@forEach
                 val distance = distanceToSegment(

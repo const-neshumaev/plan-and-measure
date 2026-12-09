@@ -194,7 +194,7 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
     /** Applies one node drag; [to] is a raw world point and is snapped by [PlanEditing]. */
     fun moveNode(nodeId: String, to: PlanPoint, magnetRadius: Double) {
         val current = _openPlan.value ?: return
-        val updated = PlanEditing.moveNode(current, nodeId, to, magnetRadius)
+        val updated = PlanEditing.moveNode(current, nodeId, to, magnetRadius, ::newId)
         if (updated === current) return
         commit(updated.copy(updatedAt = System.currentTimeMillis()))
     }

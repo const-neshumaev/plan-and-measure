@@ -596,9 +596,9 @@
     <string name="plan3d_error_create">Could not create the 3D plan</string>
     <string name="plan3d_error_save">Could not save the 3D plan</string>
     <string name="plan3d_error_delete">Could not delete the 3D plan</string>
-    <string name="plan3d_error_split_opening">A wall with openings cannot be split</string>
+    <string name="plan3d_error_split_opening">Cannot split a wall through an opening</string>
     <string name="plan3d_error_merge_refused">These walls cannot be merged: they are not one straight line</string>
-    <string name="plan3d_error_merge_opening">A wall with openings cannot be merged</string>
+    <string name="plan3d_error_anchor_openings">Cannot recalculate the opening position: the base plan has no scale</string>
     <string name="plan3d_error_merge_scale">Cannot merge: the raised model would lose its scale; keep at least one dimension</string>
     <string name="plan3d_delete_title">Delete 3D plan?</string>
     <string name="plan3d_delete_text">%1$s will be deleted.</string>

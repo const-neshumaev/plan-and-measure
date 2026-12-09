@@ -13,6 +13,10 @@ import kotlin.math.min
  * Colours are ARGB ints, so the rasterizer stays free of Compose and is unit-tested on the JVM.
  * [cutHoles] is true for the editor, where [holes] are cut out and tinted with [openingColor]; the
  * small list preview keeps the wall solid and ignores the holes.
+ *
+ * A [fillColor] whose alpha is below `0xFF` makes the face translucent: it is composited over the
+ * surfaces already drawn behind it and does not claim depth. The ceiling uses this so the walls
+ * stay visible through it and a selected wall is not hidden (ADR 0041).
  */
 data class Plan3dRasterFace(
     val outer: List<ScreenPoint>,
@@ -23,7 +27,10 @@ data class Plan3dRasterFace(
     val outlineWidth: Float,
     val openingColor: Int,
     val cutHoles: Boolean,
-)
+) {
+    val isTranslucentFill: Boolean
+        get() = ((fillColor ushr 24) and 0xFF) != 0xFF
+}
 
 /**
  * Software rasterizer with a per-pixel depth buffer.
@@ -42,6 +49,10 @@ object Plan3dRaster {
     /**
      * Rasterizes [faces] into [pixels] (ARGB, length at least `width * height`) using [depth] as the
      * depth scratch buffer. Both buffers are overwritten; uncovered pixels stay transparent.
+     *
+     * [coverage] is an optional scratch buffer that marks pixels already tinted by a translucent
+     * face, so overlapping translucent faces do not stack their alpha. When it is missing or too
+     * small, the rasterizer allocates one for the call.
      */
     fun rasterize(
         faces: List<Plan3dRasterFace>,
@@ -49,17 +60,29 @@ object Plan3dRaster {
         height: Int,
         pixels: IntArray,
         depth: FloatArray,
+        coverage: BooleanArray = BooleanArray(0),
     ) {
         val count = width * height
         require(pixels.size >= count) { "pixels buffer too small" }
         require(depth.size >= count) { "depth buffer too small" }
         pixels.fill(0, 0, count)
         depth.fill(0f, 0, count)
-        // Passes are separate: openings are tinted only after every face has claimed its depth, so a
-        // translucent opening blends with the face actually visible behind it, not with draw order.
-        faces.forEach { fillBody(it, width, height, pixels, depth) }
+        val tinted = if (faces.any { it.isTranslucentFill }) coverageBuffer(coverage, count) else null
+        // Passes are separate: opaque fills claim depth first, so a translucent face and the
+        // translucent opening tint blend with the surface actually visible behind them, not with
+        // draw order. Outlines come last and test against the depth of the fill below them, so a
+        // wall outline stays readable through a translucent ceiling.
+        faces.forEach { if (!it.isTranslucentFill) fillBody(it, width, height, pixels, depth) }
         faces.forEach { if (it.cutHoles) tintOpenings(it, width, height, pixels, depth) }
+        faces.forEach { if (it.isTranslucentFill) fillBody(it, width, height, pixels, depth, tinted) }
         faces.forEach { strokeOutline(it, width, height, pixels, depth) }
+    }
+
+    /** Clears [coverage] for [count] pixels, or allocates a fresh mask when it cannot be reused. */
+    private fun coverageBuffer(coverage: BooleanArray, count: Int): BooleanArray {
+        if (coverage.size < count) return BooleanArray(count)
+        coverage.fill(false, 0, count)
+        return coverage
     }
 
     private fun fillBody(
@@ -68,6 +91,7 @@ object Plan3dRaster {
         height: Int,
         pixels: IntArray,
         depth: FloatArray,
+        coverage: BooleanArray? = null,
     ) {
         if (face.outer.size < 3) return
         val plane = Plane.of(face.outer) ?: return
@@ -79,7 +103,17 @@ object Plan3dRaster {
         } else {
             listOf(face.outer)
         }
-        fillLoops(loops, plane, face.fillColor, blend = false, width, height, pixels, depth)
+        fillLoops(
+            loops = loops,
+            plane = plane,
+            color = face.fillColor,
+            blend = face.isTranslucentFill,
+            width = width,
+            height = height,
+            pixels = pixels,
+            depth = depth,
+            coverage = coverage,
+        )
     }
 
     private fun tintOpenings(
@@ -129,6 +163,7 @@ object Plan3dRaster {
         height: Int,
         pixels: IntArray,
         depth: FloatArray,
+        coverage: BooleanArray? = null,
     ) {
         var edgeCount = 0
         var minY = Float.MAX_VALUE
@@ -195,7 +230,12 @@ object Plan3dRaster {
                         if (blend) {
                             // The tint sits on the wall plane; it is drawn only where the wall is the
                             // frontmost surface, then mixed into whatever is visible through the hole.
-                            if (w >= depth[index]) blendOver(pixels, index, color, alpha)
+                            // A translucent face claims each pixel once, so overlapping ceilings of
+                            // nested or crossing loops do not stack their alpha (ADR 0041).
+                            if (w >= depth[index] && (coverage == null || !coverage[index])) {
+                                blendOver(pixels, index, color, alpha)
+                                coverage?.set(index, true)
+                            }
                         } else if (w > depth[index]) {
                             depth[index] = w
                             pixels[index] = color

@@ -300,6 +300,82 @@ object Plan3dGeometry {
         .toPlainString()
 
     /**
+     * Re-anchors the openings of a wall that was split at [splitOffsetMm] from its start.
+     *
+     * An opening that lies entirely before the split stays on the first half, which keeps the edge
+     * id. One that lies entirely after it moves to [secondEdgeId] and loses the split distance from
+     * its offset, so it stays at the same place on the wall. Returns `null` when an opening crosses
+     * the split or its values are unreadable: such a wall must not be split at that point (ADR 0046).
+     */
+    fun splitOpeningAnchors(
+        openings: List<Plan3dOpening>,
+        edgeId: String,
+        secondEdgeId: String,
+        splitOffsetMm: Double,
+    ): List<Plan3dOpening>? {
+        if (openings.none { it.edgeId == edgeId }) return openings
+        if (!splitOffsetMm.isFinite() || splitOffsetMm < 0.0) return null
+        val result = mutableListOf<Plan3dOpening>()
+        var changed = false
+        openings.forEach { opening ->
+            if (opening.edgeId != edgeId) {
+                result += opening
+                return@forEach
+            }
+            val offset = opening.offsetMm.toDoubleOrNull()
+            val width = opening.widthMm.toDoubleOrNull()
+            if (offset == null || width == null || !offset.isFinite() || !width.isFinite()) {
+                return null
+            }
+            val right = offset + width
+            when {
+                right <= splitOffsetMm + EPSILON -> result += opening
+                offset >= splitOffsetMm - EPSILON -> {
+                    changed = true
+                    result += opening.copy(
+                        edgeId = secondEdgeId,
+                        offsetMm = canonicalMillimeters((offset - splitOffsetMm).coerceAtLeast(0.0)),
+                    )
+                }
+
+                else -> return null
+            }
+        }
+        return if (changed) result else openings
+    }
+
+    /**
+     * Moves openings of a wall that was merged into [keptEdgeId].
+     *
+     * The removed half starts at the merge point, so its openings keep their place by adding the
+     * length of the kept half. Returns `null` when a stored offset cannot be read; the caller then
+     * refuses the merge instead of moving an opening to a guessed position (ADR 0046).
+     */
+    fun shiftOpeningAnchors(
+        openings: List<Plan3dOpening>,
+        removedEdgeId: String,
+        keptEdgeId: String,
+        keptLengthMm: Double,
+    ): List<Plan3dOpening>? {
+        if (openings.none { it.edgeId == removedEdgeId }) return openings
+        if (!keptLengthMm.isFinite() || keptLengthMm < 0.0) return null
+        val result = mutableListOf<Plan3dOpening>()
+        openings.forEach { opening ->
+            if (opening.edgeId != removedEdgeId) {
+                result += opening
+                return@forEach
+            }
+            val offset = opening.offsetMm.toDoubleOrNull()
+            if (offset == null || !offset.isFinite()) return null
+            result += opening.copy(
+                edgeId = keptEdgeId,
+                offsetMm = canonicalMillimeters(offset + keptLengthMm),
+            )
+        }
+        return result
+    }
+
+    /**
      * Ids of valid openings that overlap another valid opening of the same face.
      *
      * Touching edges are allowed: an opening flush to another one is unusual but not a crossing.
