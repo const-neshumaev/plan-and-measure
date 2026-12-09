@@ -314,13 +314,19 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Saves a manually entered dimension on [edgeId].
      *
-     * The text is validated and canonicalized in the plan's unit by [LengthInput]; blank or
-     * invalid input is ignored, so a card dismissed with a half-typed value keeps the previous
-     * dimension.
+     * The text is validated and canonicalized in the plan's unit by [LengthInput]. An empty text
+     * removes the dimension, so clearing the field works like forgetting a measurement; a non-empty
+     * but unreadable value is ignored, so a card dismissed with a half-typed value keeps the
+     * previous dimension.
      */
     fun setEdgeDimension(edgeId: String, valueText: String) {
         val current = _openPlan.value ?: return
         val existing = current.edges.firstOrNull { it.id == edgeId }?.dimension
+        if (valueText.isBlank()) {
+            if (existing == null) return
+            removeEdgeDimension(edgeId)
+            return
+        }
         // An untouched card shows the rounded display form of the exact stored value. Closing it
         // must not replace the exact value with its rounded form.
         val valueMm = when {

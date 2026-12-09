@@ -140,15 +140,15 @@ class Plan3dOpeningDimensionsTest {
     }
 
     @Test
-    fun theDialogStoresOnlyTheSidesThatChanged() {
+    fun theDialogStoresOnlyTheSidesTheUserEntered() {
         val measured = Plan3dOpeningDimensions.withChanges(
             opening = opening(),
             rect = rect(opening()),
             valuesMm = mapOf(
                 Plan3dOpeningDimension.TOP to "1010",
-                Plan3dOpeningDimension.BOTTOM to "1400",
-                Plan3dOpeningDimension.LEFT to "1500",
-                Plan3dOpeningDimension.RIGHT to "1500",
+                Plan3dOpeningDimension.BOTTOM to null,
+                Plan3dOpeningDimension.LEFT to null,
+                Plan3dOpeningDimension.RIGHT to null,
             ),
             updatedAt = 100L,
         )
@@ -158,6 +158,57 @@ class Plan3dOpeningDimensionsTest {
         assertNull(measured.sides.left)
         assertNull(measured.sides.right)
         assertEquals(1010.0, measured.widthMm.toDouble(), TOLERANCE)
+    }
+
+    @Test
+    fun anEnteredValueEqualToTheDrawingStillBecomesAMeasurement() {
+        val measured = Plan3dOpeningDimensions.withChanges(
+            opening = opening(),
+            rect = rect(opening()),
+            valuesMm = mapOf(
+                Plan3dOpeningDimension.TOP to "1400",
+            ),
+            updatedAt = 100L,
+        )
+
+        assertTrue(measured.sides.top != null)
+        assertEquals(1400.0, measured.widthMm.toDouble(), TOLERANCE)
+    }
+
+    @Test
+    fun clearingAMeasuredSideForgetsIt() {
+        val measured = Plan3dOpeningDimensions.withDimension(
+            opening = opening(),
+            dimension = Plan3dOpeningDimension.TOP,
+            valueMm = "1010",
+            updatedAt = 100L,
+        )
+
+        val cleared = Plan3dOpeningDimensions.withChanges(
+            opening = measured,
+            rect = rect(measured),
+            valuesMm = mapOf(Plan3dOpeningDimension.TOP to null),
+            updatedAt = 200L,
+        )
+
+        assertNull(cleared.sides.top)
+        assertEquals(1010.0, cleared.widthMm.toDouble(), TOLERANCE)
+    }
+
+    @Test
+    fun measuredSidesListsOnlySidesWithAStoredValue() {
+        val measured = Plan3dOpeningDimensions.withDimension(
+            opening = opening(),
+            dimension = Plan3dOpeningDimension.TOP,
+            valueMm = "1010",
+            updatedAt = 100L,
+        )
+
+        assertEquals(
+            setOf(Plan3dOpeningDimension.TOP),
+            Plan3dOpeningDimensions.measuredSides(rect(measured)),
+        )
+        assertTrue(Plan3dOpeningDimensions.measuredSides(rect(opening())).isEmpty())
     }
 
     @Test
@@ -175,9 +226,9 @@ class Plan3dOpeningDimensionsTest {
             rect = rect,
             valuesMm = mapOf(
                 Plan3dOpeningDimension.TOP to "1010",
-                Plan3dOpeningDimension.BOTTOM to "1200",
-                Plan3dOpeningDimension.LEFT to "1500",
-                Plan3dOpeningDimension.RIGHT to "1500",
+                Plan3dOpeningDimension.BOTTOM to null,
+                Plan3dOpeningDimension.LEFT to null,
+                Plan3dOpeningDimension.RIGHT to null,
             ),
             updatedAt = 200L,
         )

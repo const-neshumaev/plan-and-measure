@@ -159,7 +159,7 @@ internal fun Plan3dOpeningDialog(
         kind: Plan3dOpeningKind,
         offsetMm: String,
         sillMm: String,
-        sideValuesMm: Map<Plan3dOpeningDimension, String>,
+        sideValuesMm: Map<Plan3dOpeningDimension, String?>,
         comment: String,
     ) -> Boolean,
     onDelete: () -> Unit,
@@ -169,8 +169,17 @@ internal fun Plan3dOpeningDialog(
     val rect = remember(opening, face.lengthMm, face.heightMm) {
         Plan3dGeometry.rect(opening, face.lengthMm, face.heightMm)
     }
-    fun displayed(dimension: Plan3dOpeningDimension): String =
-        Plan3dOpeningDimensions.displayedMm(rect, dimension)
+
+    // A measured side starts from its stored value; an unmeasured one starts empty, so opening and
+    // saving the dialog never turns the drawn rectangle into measurements. The drawn size is only
+    // a placeholder hint (ADR 0049).
+    fun storedText(dimension: Plan3dOpeningDimension): String =
+        Plan3dOpeningDimensions.measuredMm(rect, dimension)
+            ?.let { Length.format(it.toString(), unit) }
+            .orEmpty()
+
+    fun drawnText(dimension: Plan3dOpeningDimension): String =
+        Plan3dOpeningDimensions.referenceMm(rect, dimension)
             ?.let { Length.format(it.toString(), unit) }
             .orEmpty()
 
@@ -181,16 +190,16 @@ internal fun Plan3dOpeningDialog(
         mutableStateOf(Length.format(opening.bottomMm, unit))
     }
     var top by rememberSaveable(opening.id) {
-        mutableStateOf(displayed(Plan3dOpeningDimension.TOP))
+        mutableStateOf(storedText(Plan3dOpeningDimension.TOP))
     }
     var bottomSide by rememberSaveable(opening.id) {
-        mutableStateOf(displayed(Plan3dOpeningDimension.BOTTOM))
+        mutableStateOf(storedText(Plan3dOpeningDimension.BOTTOM))
     }
     var left by rememberSaveable(opening.id) {
-        mutableStateOf(displayed(Plan3dOpeningDimension.LEFT))
+        mutableStateOf(storedText(Plan3dOpeningDimension.LEFT))
     }
     var right by rememberSaveable(opening.id) {
-        mutableStateOf(displayed(Plan3dOpeningDimension.RIGHT))
+        mutableStateOf(storedText(Plan3dOpeningDimension.RIGHT))
     }
     var kind by rememberSaveable(opening.id) { mutableStateOf(opening.kind) }
     var comment by rememberSaveable(opening.id) { mutableStateOf(opening.comment) }
@@ -227,18 +236,25 @@ internal fun Plan3dOpeningDialog(
 
     val offsetMm = LengthInput.normalizeNonNegative(offset, unit)
     val sillMm = LengthInput.normalizeNonNegative(sill, unit)
-    val sideValues = mapOf(
-        Plan3dOpeningDimension.TOP to LengthInput.normalize(top, unit),
-        Plan3dOpeningDimension.BOTTOM to LengthInput.normalize(bottomSide, unit),
-        Plan3dOpeningDimension.LEFT to LengthInput.normalize(left, unit),
-        Plan3dOpeningDimension.RIGHT to LengthInput.normalize(right, unit),
+    val sideTexts = mapOf(
+        Plan3dOpeningDimension.TOP to top,
+        Plan3dOpeningDimension.BOTTOM to bottomSide,
+        Plan3dOpeningDimension.LEFT to left,
+        Plan3dOpeningDimension.RIGHT to right,
     )
-    val validInputs = offsetMm != null && sillMm != null && sideValues.values.all { it != null }
+    // Empty means "not measured" and is a valid state; a non-empty value must be a usable length.
+    val sideValues: Map<Plan3dOpeningDimension, String?> = sideTexts.mapValues { (_, text) ->
+        if (text.isBlank()) null else LengthInput.normalize(text, unit)
+    }
+    val sidesValid = sideTexts.all { (dimension, text) ->
+        text.isBlank() || sideValues[dimension] != null
+    }
+    val validInputs = offsetMm != null && sillMm != null && sidesValid
     val problem = if (validInputs) {
         val preview = Plan3dOpeningDimensions.withChanges(
             opening = opening,
             rect = rect,
-            valuesMm = sideValues.mapValues { it.value.orEmpty() },
+            valuesMm = sideValues,
             updatedAt = now,
         ).copy(
             offsetMm = offsetMm ?: opening.offsetMm,
@@ -248,6 +264,13 @@ internal fun Plan3dOpeningDialog(
     } else {
         null
     }
+
+    val topHint = stringResource(R.string.plan3d_dimension_drawn_hint, drawnText(Plan3dOpeningDimension.TOP))
+    val bottomHint =
+        stringResource(R.string.plan3d_dimension_drawn_hint, drawnText(Plan3dOpeningDimension.BOTTOM))
+    val leftHint = stringResource(R.string.plan3d_dimension_drawn_hint, drawnText(Plan3dOpeningDimension.LEFT))
+    val rightHint =
+        stringResource(R.string.plan3d_dimension_drawn_hint, drawnText(Plan3dOpeningDimension.RIGHT))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -295,12 +318,17 @@ internal fun Plan3dOpeningDialog(
                         if (focus.isFocused) activeField = Plan3dOpeningDimension.SILL
                     },
                 )
+                Text(
+                    text = stringResource(R.string.plan3d_opening_sides_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 LengthInputField(
                     value = top,
                     unit = unit,
                     onValueChange = { top = it },
                     label = stringResource(R.string.plan3d_opening_side_top),
-                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    placeholder = topHint,
                     modifier = Modifier.onFocusChanged { focus ->
                         if (focus.isFocused) activeField = Plan3dOpeningDimension.TOP
                     },
@@ -310,7 +338,7 @@ internal fun Plan3dOpeningDialog(
                     unit = unit,
                     onValueChange = { bottomSide = it },
                     label = stringResource(R.string.plan3d_opening_side_bottom),
-                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    placeholder = bottomHint,
                     modifier = Modifier.onFocusChanged { focus ->
                         if (focus.isFocused) activeField = Plan3dOpeningDimension.BOTTOM
                     },
@@ -320,7 +348,7 @@ internal fun Plan3dOpeningDialog(
                     unit = unit,
                     onValueChange = { left = it },
                     label = stringResource(R.string.plan3d_opening_side_left),
-                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    placeholder = leftHint,
                     modifier = Modifier.onFocusChanged { focus ->
                         if (focus.isFocused) activeField = Plan3dOpeningDimension.LEFT
                     },
@@ -330,7 +358,7 @@ internal fun Plan3dOpeningDialog(
                     unit = unit,
                     onValueChange = { right = it },
                     label = stringResource(R.string.plan3d_opening_side_right),
-                    placeholder = stringResource(R.string.plan3d_height_hint),
+                    placeholder = rightHint,
                     modifier = Modifier.onFocusChanged { focus ->
                         if (focus.isFocused) activeField = Plan3dOpeningDimension.RIGHT
                     },
@@ -392,7 +420,7 @@ internal fun Plan3dOpeningDialog(
                         kind,
                         offsetMm,
                         sillMm,
-                        sideValues.mapValues { it.value.orEmpty() },
+                        sideValues,
                         comment,
                     )
                     if (saved) {

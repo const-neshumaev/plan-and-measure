@@ -24,11 +24,12 @@ data class Plan3dLabelRect(
 }
 
 /**
- * A number of the selected opening on the face canvas, in pixels.
+ * A number of an opening on the face canvas, in pixels.
  *
  * [startXPx], [startYPx], [endXPx], [endYPx] are the side it belongs to: the opening edge for a
- * measured side, the dashed dimension line for a binding. Only bindings draw that line ([leader]);
- * a side measurement is a label next to its edge, as on a plan (ADR 0037).
+ * measured side, the dashed binding line for a binding. Only bindings draw that line ([leader]);
+ * a side measurement is a label next to its edge, as on a plan (ADR 0037). An unmeasured side that
+ * is shown while the opening is selected is a [placeholder]: an empty marker instead of a number.
  */
 data class Plan3dDimensionFigure(
     val dimension: Plan3dOpeningDimension,
@@ -38,6 +39,7 @@ data class Plan3dDimensionFigure(
     val endYPx: Float,
     val label: Plan3dLabelRect,
     val leader: Boolean,
+    val placeholder: Boolean = false,
 ) {
     val isHorizontal: Boolean get() = startYPx == endYPx
 
@@ -59,9 +61,16 @@ data class Plan3dSideHit(
  *
  * The four measured sides sit next to their own edges, like dimension labels of a plan: width above
  * the top edge and below the bottom one, height beside the left and right edges. Nothing is drawn
- * between the label and the edge, and the label never leaves the canvas. The two bindings keep the
- * dashed leader lines of ADR 0035: the offset from the start of the wall and the distance from the
- * floor, because they point at a gap rather than at a side of the opening.
+ * between the label and the edge, and the label never leaves the canvas. An opening that has been
+ * panned wholly out of view shows no labels at all: clamping an off-screen opening's label to the
+ * canvas edge would leave its numbers floating over an empty part of the wall.
+ *
+ * Only sides in [measuredSides] get a label. With [showUnmeasured] the rest get a small empty marker
+ * of [placeholderSize], so a selected opening still shows which of its sides have been measured.
+ *
+ * The two bindings go straight to the bottom-start vertex of the opening: the offset runs from the
+ * start of the wall at that vertex's height, the sill runs from the floor at its side. They keep
+ * dashed lines and a different colour, because they are not sides of the opening (ADR 0050).
  *
  * The pieces are pure so that drawing and hit testing use one source of truth: both call [figures]
  * with the same transform and get the same rectangles.
@@ -76,11 +85,13 @@ object Plan3dDimensionLayout {
         scalePxPerMm: Float,
         originXPx: Float,
         originYPx: Float,
-        gapPx: Float,
         labelGapPx: Float,
         canvasWidthPx: Float,
         canvasHeightPx: Float,
         includeBindings: Boolean,
+        measuredSides: Set<Plan3dOpeningDimension>,
+        showUnmeasured: Boolean,
+        placeholderSize: Plan3dLabelSize,
         sizeOf: (Plan3dOpeningDimension) -> Plan3dLabelSize,
     ): Map<Plan3dOpeningDimension, Plan3dDimensionFigure> {
         if (scalePxPerMm <= 0f || canvasWidthPx <= 0f || canvasHeightPx <= 0f) return emptyMap()
@@ -94,12 +105,13 @@ object Plan3dDimensionLayout {
             originXPx = originXPx,
             originYPx = originYPx,
         )
-
-        fun x(localMm: Double): Float =
-            originXPx + (if (mirrored) faceLengthMm - localMm else localMm).toFloat() * scalePxPerMm
-
-        fun y(bottomMm: Double): Float =
-            originYPx + (faceHeightMm - bottomMm).toFloat() * scalePxPerMm
+        // Labels belong to the opening: when it is panned off the canvas, hiding them is clearer
+        // than pinning them to the screen border, where they would read as a neighbour's numbers.
+        val visible = screen.rightPx >= 0f &&
+            screen.leftPx <= canvasWidthPx &&
+            screen.bottomPx >= 0f &&
+            screen.topPx <= canvasHeightPx
+        if (!visible) return emptyMap()
 
         fun label(centerXPx: Float, centerYPx: Float, size: Plan3dLabelSize): Plan3dLabelRect {
             val maxLeft = (canvasWidthPx - size.widthPx).coerceAtLeast(0f)
@@ -112,116 +124,128 @@ object Plan3dDimensionLayout {
             )
         }
 
+        fun sideSize(dimension: Plan3dOpeningDimension): Plan3dLabelSize? =
+            when {
+                dimension in measuredSides -> sizeOf(dimension)
+                showUnmeasured -> placeholderSize
+                else -> null
+            }
+
         val figures = LinkedHashMap<Plan3dOpeningDimension, Plan3dDimensionFigure>()
 
-        val topSize = sizeOf(Plan3dOpeningDimension.TOP)
-        val topCenter = if (screen.topPx - labelGapPx - topSize.heightPx >= 0f) {
-            screen.topPx - labelGapPx - topSize.heightPx / 2f
-        } else {
-            screen.topPx + labelGapPx + topSize.heightPx / 2f
+        sideSize(Plan3dOpeningDimension.TOP)?.let { topSize ->
+            val topCenter = if (screen.topPx - labelGapPx - topSize.heightPx >= 0f) {
+                screen.topPx - labelGapPx - topSize.heightPx / 2f
+            } else {
+                screen.topPx + labelGapPx + topSize.heightPx / 2f
+            }
+            figures[Plan3dOpeningDimension.TOP] = Plan3dDimensionFigure(
+                dimension = Plan3dOpeningDimension.TOP,
+                startXPx = screen.leftPx,
+                startYPx = screen.topPx,
+                endXPx = screen.rightPx,
+                endYPx = screen.topPx,
+                label = label(
+                    centerXPx = (screen.leftPx + screen.rightPx) / 2f,
+                    centerYPx = topCenter,
+                    size = topSize,
+                ),
+                leader = false,
+                placeholder = Plan3dOpeningDimension.TOP !in measuredSides,
+            )
         }
-        figures[Plan3dOpeningDimension.TOP] = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.TOP,
-            startXPx = screen.leftPx,
-            startYPx = screen.topPx,
-            endXPx = screen.rightPx,
-            endYPx = screen.topPx,
-            label = label(
-                centerXPx = (screen.leftPx + screen.rightPx) / 2f,
-                centerYPx = topCenter,
-                size = topSize,
-            ),
-            leader = false,
-        )
 
-        val bottomSize = sizeOf(Plan3dOpeningDimension.BOTTOM)
-        val bottomCenter = if (screen.bottomPx + labelGapPx + bottomSize.heightPx <= canvasHeightPx) {
-            screen.bottomPx + labelGapPx + bottomSize.heightPx / 2f
-        } else {
-            screen.bottomPx - labelGapPx - bottomSize.heightPx / 2f
+        sideSize(Plan3dOpeningDimension.BOTTOM)?.let { bottomSize ->
+            val bottomCenter = if (screen.bottomPx + labelGapPx + bottomSize.heightPx <= canvasHeightPx) {
+                screen.bottomPx + labelGapPx + bottomSize.heightPx / 2f
+            } else {
+                screen.bottomPx - labelGapPx - bottomSize.heightPx / 2f
+            }
+            figures[Plan3dOpeningDimension.BOTTOM] = Plan3dDimensionFigure(
+                dimension = Plan3dOpeningDimension.BOTTOM,
+                startXPx = screen.leftPx,
+                startYPx = screen.bottomPx,
+                endXPx = screen.rightPx,
+                endYPx = screen.bottomPx,
+                label = label(
+                    centerXPx = (screen.leftPx + screen.rightPx) / 2f,
+                    centerYPx = bottomCenter,
+                    size = bottomSize,
+                ),
+                leader = false,
+                placeholder = Plan3dOpeningDimension.BOTTOM !in measuredSides,
+            )
         }
-        figures[Plan3dOpeningDimension.BOTTOM] = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.BOTTOM,
-            startXPx = screen.leftPx,
-            startYPx = screen.bottomPx,
-            endXPx = screen.rightPx,
-            endYPx = screen.bottomPx,
-            label = label(
-                centerXPx = (screen.leftPx + screen.rightPx) / 2f,
-                centerYPx = bottomCenter,
-                size = bottomSize,
-            ),
-            leader = false,
-        )
 
-        val leftSize = sizeOf(Plan3dOpeningDimension.LEFT)
-        val leftOutward = if (screen.startXPx <= screen.endXPx) -1f else 1f
-        var leftCenter = screen.startXPx + leftOutward * (labelGapPx + leftSize.widthPx / 2f)
-        if (leftCenter - leftSize.widthPx / 2f < 0f ||
-            leftCenter + leftSize.widthPx / 2f > canvasWidthPx
-        ) {
-            leftCenter = screen.startXPx - leftOutward * (labelGapPx + leftSize.widthPx / 2f)
+        sideSize(Plan3dOpeningDimension.LEFT)?.let { leftSize ->
+            val leftOutward = if (screen.startXPx <= screen.endXPx) -1f else 1f
+            var leftCenter = screen.startXPx + leftOutward * (labelGapPx + leftSize.widthPx / 2f)
+            if (leftCenter - leftSize.widthPx / 2f < 0f ||
+                leftCenter + leftSize.widthPx / 2f > canvasWidthPx
+            ) {
+                leftCenter = screen.startXPx - leftOutward * (labelGapPx + leftSize.widthPx / 2f)
+            }
+            figures[Plan3dOpeningDimension.LEFT] = Plan3dDimensionFigure(
+                dimension = Plan3dOpeningDimension.LEFT,
+                startXPx = screen.startXPx,
+                startYPx = screen.topPx,
+                endXPx = screen.startXPx,
+                endYPx = screen.bottomPx,
+                label = label(
+                    centerXPx = leftCenter,
+                    centerYPx = (screen.topPx + screen.bottomPx) / 2f,
+                    size = leftSize,
+                ),
+                leader = false,
+                placeholder = Plan3dOpeningDimension.LEFT !in measuredSides,
+            )
         }
-        figures[Plan3dOpeningDimension.LEFT] = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.LEFT,
-            startXPx = screen.startXPx,
-            startYPx = screen.topPx,
-            endXPx = screen.startXPx,
-            endYPx = screen.bottomPx,
-            label = label(
-                centerXPx = leftCenter,
-                centerYPx = (screen.topPx + screen.bottomPx) / 2f,
-                size = leftSize,
-            ),
-            leader = false,
-        )
 
-        val rightSize = sizeOf(Plan3dOpeningDimension.RIGHT)
-        val rightOutward = if (screen.endXPx >= screen.startXPx) 1f else -1f
-        var rightCenter = screen.endXPx + rightOutward * (labelGapPx + rightSize.widthPx / 2f)
-        if (rightCenter - rightSize.widthPx / 2f < 0f ||
-            rightCenter + rightSize.widthPx / 2f > canvasWidthPx
-        ) {
-            rightCenter = screen.endXPx - rightOutward * (labelGapPx + rightSize.widthPx / 2f)
+        sideSize(Plan3dOpeningDimension.RIGHT)?.let { rightSize ->
+            val rightOutward = if (screen.endXPx >= screen.startXPx) 1f else -1f
+            var rightCenter = screen.endXPx + rightOutward * (labelGapPx + rightSize.widthPx / 2f)
+            if (rightCenter - rightSize.widthPx / 2f < 0f ||
+                rightCenter + rightSize.widthPx / 2f > canvasWidthPx
+            ) {
+                rightCenter = screen.endXPx - rightOutward * (labelGapPx + rightSize.widthPx / 2f)
+            }
+            figures[Plan3dOpeningDimension.RIGHT] = Plan3dDimensionFigure(
+                dimension = Plan3dOpeningDimension.RIGHT,
+                startXPx = screen.endXPx,
+                startYPx = screen.topPx,
+                endXPx = screen.endXPx,
+                endYPx = screen.bottomPx,
+                label = label(
+                    centerXPx = rightCenter,
+                    centerYPx = (screen.topPx + screen.bottomPx) / 2f,
+                    size = rightSize,
+                ),
+                leader = false,
+                placeholder = Plan3dOpeningDimension.RIGHT !in measuredSides,
+            )
         }
-        figures[Plan3dOpeningDimension.RIGHT] = Plan3dDimensionFigure(
-            dimension = Plan3dOpeningDimension.RIGHT,
-            startXPx = screen.endXPx,
-            startYPx = screen.topPx,
-            endXPx = screen.endXPx,
-            endYPx = screen.bottomPx,
-            label = label(
-                centerXPx = rightCenter,
-                centerYPx = (screen.topPx + screen.bottomPx) / 2f,
-                size = rightSize,
-            ),
-            leader = false,
-        )
 
         if (!includeBindings) return figures
 
-        val gapMm = gapPx / scalePxPerMm
-
+        val offsetStartX = screen.startWallPx
+        val openingStartX = screen.startXPx
         val offsetSize = sizeOf(Plan3dOpeningDimension.OFFSET)
-        val offsetLineY = y((box.bottomMm - gapMm).coerceIn(0.0, faceHeightMm))
-        val offsetStart = minOf(screen.startWallPx, screen.startXPx)
-        val offsetEnd = maxOf(screen.startWallPx, screen.startXPx)
         figures[Plan3dOpeningDimension.OFFSET] = Plan3dDimensionFigure(
             dimension = Plan3dOpeningDimension.OFFSET,
-            startXPx = offsetStart,
-            startYPx = offsetLineY,
-            endXPx = offsetEnd,
-            endYPx = offsetLineY,
+            startXPx = offsetStartX,
+            startYPx = screen.bottomPx,
+            endXPx = openingStartX,
+            endYPx = screen.bottomPx,
             label = label(
-                centerXPx = (offsetStart + offsetEnd) / 2f,
-                centerYPx = offsetLineY - labelGapPx - offsetSize.heightPx / 2f,
+                centerXPx = (offsetStartX + openingStartX) / 2f,
+                centerYPx = screen.bottomPx - labelGapPx - offsetSize.heightPx / 2f,
                 size = offsetSize,
             ),
             leader = true,
         )
 
         val sillSize = sizeOf(Plan3dOpeningDimension.SILL)
-        val sillLineX = x((box.offsetMm - gapMm).coerceIn(0.0, faceLengthMm))
+        val sillLineX = openingStartX
         val sillLabelCenter = if (mirrored) {
             sillLineX + labelGapPx + sillSize.widthPx / 2f
         } else {

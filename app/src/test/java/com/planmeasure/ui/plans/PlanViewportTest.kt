@@ -135,6 +135,19 @@ class PlanViewportTest {
         assertOffset(Offset(760f, 1064f), transform.toPx(PlanPoint(20.0, 28.0)))
     }
 
+    @Test
+    fun leavesRoomAtTheSheetBorderWhenAskedForIt() {
+        val transform = planTransform(
+            canvas = canvas,
+            world = world,
+            viewport = PlanViewport(zoom = 2f, pan = Offset(1000f, 1000f)),
+            padding = padding,
+            panMargin = 24f,
+        )
+
+        assertOffset(Offset(24f, 24f), transform.toPx(PlanPoint(0.0, 0.0)))
+    }
+
     private fun assertOffset(expected: Offset, actual: Offset) {
         assertEquals(expected.x, actual.x, 0.001f)
         assertEquals(expected.y, actual.y, 0.001f)

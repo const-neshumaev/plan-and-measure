@@ -501,8 +501,9 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Writes one measured side or one binding of an opening, as one undoable change (ADR 0037).
      *
-     * Returns `false` when the text is not a usable length; an unreadable value is ignored, exactly
-     * like an unreadable wall length on a plan.
+     * An empty text for a measured side forgets its measurement, so clearing the card field works
+     * like clearing a plan dimension. Returns `false` when a non-empty text is not a usable length;
+     * an unreadable value is ignored, exactly like an unreadable wall length on a plan.
      */
     fun setOpeningDimension(
         id: String,
@@ -510,6 +511,12 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         valueText: String,
     ): Boolean {
         val current = _openPlan.value ?: return false
+        if (valueText.isBlank() && dimension.isSide) {
+            val opening = current.openings.firstOrNull { it.id == id } ?: return false
+            if (Plan3dOpeningDimensions.stored(opening, dimension) == null) return false
+            removeOpeningDimension(id, dimension)
+            return true
+        }
         val valueMm = if (dimension.isSide) {
             LengthInput.normalize(valueText, current.unit)
         } else {
@@ -590,16 +597,16 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Rewrites an opening from the values dialog.
      *
-     * [sideValuesMm] holds canonical millimeters for every side; only the values that differ from
-     * the shown ones become measurements, so opening and saving the dialog does not turn the
-     * implicit sides of a gesture-drawn opening into authoritative ones (ADR 0037).
+     * [sideValuesMm] holds canonical millimeters for the measured sides and `null` for a side the
+     * user left empty, which forgets its measurement. Entering a value equal to the drawn side
+     * still stores a measurement, because the user explicitly typed it (ADR 0049).
      */
     fun updateOpening(
         id: String,
         kind: Plan3dOpeningKind,
         offsetMm: String,
         sillMm: String,
-        sideValuesMm: Map<Plan3dOpeningDimension, String>,
+        sideValuesMm: Map<Plan3dOpeningDimension, String?>,
         comment: String = "",
     ): Boolean {
         val current = _openPlan.value ?: return false

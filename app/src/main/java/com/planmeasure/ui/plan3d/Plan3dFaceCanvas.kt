@@ -34,6 +34,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.planmeasure.R
 import com.planmeasure.plan3d.Plan3dDimensionFigure
@@ -50,6 +51,7 @@ import com.planmeasure.plan3d.Plan3dOpeningDimensions
 import com.planmeasure.plan3d.Plan3dOpeningGrip
 import com.planmeasure.plan3d.Plan3dOpeningKind
 import com.planmeasure.plan3d.Plan3dOpeningRect
+import com.planmeasure.plan3d.isSide
 import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanSize
 import com.planmeasure.ui.components.labelRes
@@ -179,6 +181,7 @@ internal fun Plan3dFaceCanvas(
                         world = PlanSize(currentFace.lengthMm, currentFace.heightMm),
                         viewport = liveViewport.value,
                         padding = SheetMargin.toPx(),
+                        panMargin = PAN_MARGIN.toPx(),
                     )
                     val downPoint = transform.toFacePoint(down.position, currentFace, mirroredNow)
                     val snapMm = (SNAP_DISTANCE.toPx() / transform.scale).toDouble()
@@ -213,9 +216,13 @@ internal fun Plan3dFaceCanvas(
                         selectedId = liveSelectedId.value,
                     )?.opening?.id
 
-                    // Labels of every opening are tappable, bindings only of the selected one.
+                    // Labels of every opening are tappable while nothing is selected; once one
+                    // opening is selected, only its own labels stay visible and tappable.
                     // Tapping a side edge also opens its number, like a wall on a plan (ADR 0037).
-                    val labelEntries = liveRects.value.flatMap { rect ->
+                    val labelRects = liveSelectedId.value?.let { selectedId ->
+                        liveRects.value.filter { it.opening.id == selectedId }
+                    } ?: liveRects.value
+                    val labelEntries = labelRects.flatMap { rect ->
                         val layouts = liveOpeningLabels.value[rect.opening.id].orEmpty()
                         Plan3dDimensionLayout.figures(
                             box = Plan3dFaceGesture.boxOf(rect),
@@ -225,11 +232,13 @@ internal fun Plan3dFaceCanvas(
                             scalePxPerMm = transform.scale,
                             originXPx = transform.toPx(PlanPoint(0.0, 0.0)).x,
                             originYPx = transform.toPx(PlanPoint(0.0, 0.0)).y,
-                            gapPx = DIMENSION_GAP.toPx(),
                             labelGapPx = DIMENSION_LABEL_GAP.toPx(),
                             canvasWidthPx = size.width.toFloat(),
                             canvasHeightPx = size.height.toFloat(),
                             includeBindings = rect.opening.id == liveSelectedId.value,
+                            measuredSides = Plan3dOpeningDimensions.measuredSides(rect),
+                            showUnmeasured = rect.opening.id == liveSelectedId.value,
+                            placeholderSize = markerSize(),
                             sizeOf = { dimension ->
                                 layouts[dimension].toLabelSize()
                             },
@@ -382,6 +391,7 @@ internal fun Plan3dFaceCanvas(
                                             zoomChange = zoom,
                                             panChange = pan,
                                             focus = focus,
+                                            panMargin = PAN_MARGIN.toPx(),
                                         ),
                                     )
                                 }
@@ -484,6 +494,7 @@ internal fun Plan3dFaceCanvas(
             world = world,
             viewport = viewport,
             padding = padding,
+            panMargin = PAN_MARGIN.toPx(),
         )
         val topLeft = transform.toPx(PlanPoint(0.0, 0.0))
         val bottomRight = transform.toPx(PlanPoint(face.lengthMm, face.heightMm))
@@ -506,41 +517,42 @@ internal fun Plan3dFaceCanvas(
             )
             val active = rect.opening.id == selectedOpeningId
             val flagged = rect.opening.id in flaggedIds
+            // Selection is a halo and a tint, not a thicker outline: every side keeps its own
+            // measured/unmeasured stroke on top, so selecting an opening never hides that state.
+            if (active) {
+                drawPath(
+                    path = path,
+                    color = colors.primary.copy(alpha = 0.18f),
+                    style = Stroke(width = 8.dp.toPx()),
+                )
+            }
             val fill = when {
                 flagged -> colors.errorContainer
-                active -> colors.primary.copy(alpha = 0.35f)
+                active -> colors.primary.copy(alpha = 0.25f)
                 else -> colors.surface
             }
             drawPath(path, color = fill)
             drawPath(
                 path = path,
-                color = when {
-                    active -> colors.primary
-                    flagged -> colors.error
-                    else -> colors.outline
-                },
+                color = if (flagged) colors.error else colors.outline,
                 style = Stroke(
-                    width = if (active) 3.dp.toPx() else 1.5f.dp.toPx(),
+                    width = if (flagged) 3.dp.toPx() else 1.5f.dp.toPx(),
                 ),
             )
         }
 
-        // Every opening carries the four measurements of its sides on its edges, whether it is
-        // selected or not. The labels and the error highlights are drawn above all boxes; the
-        // selected opening comes last, so its numbers are always in front of unselected ones.
-        // Overlaps between the labels of one opening are left as they are (ADR 0037).
-        fun drawDimensions(rect: Plan3dOpeningRect, withBindings: Boolean) {
+        // A measured side is an annotation of the drawing, not the drawing itself: it gets the
+        // accent colour and a thicker line, while an unmeasured side stays a plain outline, exactly
+        // like a measured wall on a plan (ADR 0049). The strokes are drawn for every opening, even
+        // while another one is selected; only labels and unmeasured markers follow the selection.
+        fun drawDimensions(
+            rect: Plan3dOpeningRect,
+            withBindings: Boolean,
+            showUnmeasured: Boolean,
+            drawSides: Boolean,
+            drawLabels: Boolean,
+        ) {
             val mismatched = Plan3dOpeningDimensions.mismatchedDimensions(rect)
-            if (mismatched.isNotEmpty()) {
-                drawMismatchedSides(
-                    rect = rect,
-                    face = face,
-                    mirrored = mirrored,
-                    transform = transform,
-                    dimensions = mismatched,
-                    color = colors.error,
-                )
-            }
             val layouts = openingLabels[rect.opening.id].orEmpty()
             val figures = Plan3dDimensionLayout.figures(
                 box = Plan3dFaceGesture.boxOf(rect),
@@ -550,34 +562,55 @@ internal fun Plan3dFaceCanvas(
                 scalePxPerMm = transform.scale,
                 originXPx = topLeft.x,
                 originYPx = topLeft.y,
-                gapPx = DIMENSION_GAP.toPx(),
                 labelGapPx = DIMENSION_LABEL_GAP.toPx(),
                 canvasWidthPx = size.width,
                 canvasHeightPx = size.height,
                 includeBindings = withBindings,
+                measuredSides = Plan3dOpeningDimensions.measuredSides(rect),
+                showUnmeasured = showUnmeasured,
+                placeholderSize = markerSize(),
                 sizeOf = { dimension -> layouts[dimension].toLabelSize() },
             )
             figures.forEach { (dimension, figure) ->
-                if (figure.leader) {
-                    drawDimensionFigure(
+                if (drawSides && dimension.isSide && !figure.placeholder) {
+                    val differs = dimension in mismatched
+                    drawLine(
+                        color = if (differs) colors.error else colors.primary,
+                        start = Offset(figure.startXPx, figure.startYPx),
+                        end = Offset(figure.endXPx, figure.endYPx),
+                        strokeWidth = if (differs) 3.dp.toPx() else 2.5f.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (!drawLabels) return@forEach
+                when {
+                    figure.leader -> drawDimensionFigure(
                         figure = figure,
                         layout = layouts[dimension],
                         lineColor = colors.tertiary,
                         labelFill = colors.tertiaryContainer,
                         labelContent = colors.onTertiaryContainer,
                     )
-                } else {
-                    val differs = dimension in mismatched
-                    drawLabelChip(
-                        rect = figure.label,
-                        layout = layouts[dimension],
-                        fill = if (differs) colors.errorContainer else colors.primaryContainer,
-                        content = if (differs) {
-                            colors.onErrorContainer
-                        } else {
-                            colors.onPrimaryContainer
-                        },
-                    )
+
+                    figure.placeholder -> drawEmptyMarker(figure.label, colors.primary)
+
+                    else -> {
+                        val differs = dimension in mismatched
+                        drawLabelChip(
+                            rect = figure.label,
+                            layout = layouts[dimension],
+                            fill = if (differs) {
+                                colors.errorContainer
+                            } else {
+                                colors.primaryContainer
+                            },
+                            content = if (differs) {
+                                colors.onErrorContainer
+                            } else {
+                                colors.onPrimaryContainer
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -602,9 +635,19 @@ internal fun Plan3dFaceCanvas(
             color = colors.onSurfaceVariant,
         )
 
-        drawOrder
-            .filter { it.opening.id != selectedOpeningId }
-            .forEach { rect -> drawDimensions(rect, withBindings = false) }
+        // Side strokes belong to every opening; labels of measured sides follow the selection:
+        // with nothing selected all of them show, with one selected only its own numbers and the
+        // empty markers of its unmeasured sides remain (ADR 0048, 0049).
+        val showAllLabels = selectedOpeningId == null
+        drawOrder.forEach { rect ->
+            drawDimensions(
+                rect = rect,
+                withBindings = false,
+                showUnmeasured = false,
+                drawSides = true,
+                drawLabels = showAllLabels,
+            )
+        }
 
         addPreview?.let { box ->
             val path = boxPath(box, face, transform, mirrored)
@@ -638,7 +681,13 @@ internal fun Plan3dFaceCanvas(
         }
 
         selectedRect?.let { rect ->
-            drawDimensions(rect, withBindings = true)
+            drawDimensions(
+                rect = rect,
+                withBindings = true,
+                showUnmeasured = true,
+                drawSides = false,
+                drawLabels = true,
+            )
             drawResizeHandles(
                 box = Plan3dFaceGesture.boxOf(rect),
                 face = face,
@@ -654,14 +703,21 @@ internal fun Plan3dFaceCanvas(
 private val SNAP_DISTANCE = 12.dp
 private val HANDLE_HIT_RADIUS = 20.dp
 
+/** Free room left between the panned wall and the canvas edge, so the wall end is visible. */
+private val PAN_MARGIN = 24.dp
+
 /** Distance from an opening edge within which a tap belongs to that side. */
 private val EDGE_TOUCH_RADIUS = 10.dp
 
-/** Distance from the opening to its dimension lines, in screen pixels. */
-private val DIMENSION_GAP = 18.dp
-
 /** Distance from a dimension line to its label, in screen pixels. */
 private val DIMENSION_LABEL_GAP = 2.dp
+
+/** Side of the square marker standing for an unmeasured side of the selected opening. */
+private val UNMEASURED_MARKER = 18.dp
+
+/** Size of the empty unmeasured-side marker in pixels. */
+private fun Density.markerSize(): Plan3dLabelSize =
+    Plan3dLabelSize(UNMEASURED_MARKER.toPx(), UNMEASURED_MARKER.toPx())
 
 /** Extra touch area around a dimension label, so a word does not have to be hit exactly. */
 private val LABEL_TOUCH_RADIUS = 8.dp
@@ -814,50 +870,52 @@ private fun DrawScope.drawLabelChip(
     )
 }
 
-/** Thickens the sides whose measurement the rectangle cannot hold, so the error is visible. */
-private fun DrawScope.drawMismatchedSides(
-    rect: Plan3dOpeningRect,
-    face: Plan3dFace,
-    mirrored: Boolean,
-    transform: WorldTransform,
-    dimensions: Set<Plan3dOpeningDimension>,
-    color: Color,
-) {
-    val box = Plan3dFaceGesture.boxOf(rect)
-    val startDisplay = faceLocalToWorld(face.lengthMm, box.offsetMm, mirrored)
-    val endDisplay = faceLocalToWorld(face.lengthMm, box.rightMm, mirrored)
-    val left = minOf(startDisplay, endDisplay)
-    val right = maxOf(startDisplay, endDisplay)
-    val top = face.heightMm - box.topMm
-    val bottom = face.heightMm - box.bottomMm
-    val strokeWidth = 3.dp.toPx()
-
-    fun line(from: PlanPoint, to: PlanPoint) {
-        drawLine(
-            color = color,
-            start = transform.toPx(from),
-            end = transform.toPx(to),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
-    }
-
-    dimensions.forEach { dimension ->
-        when (dimension) {
-            Plan3dOpeningDimension.TOP -> line(PlanPoint(left, top), PlanPoint(right, top))
-            Plan3dOpeningDimension.BOTTOM -> line(PlanPoint(left, bottom), PlanPoint(right, bottom))
-            Plan3dOpeningDimension.LEFT -> line(PlanPoint(startDisplay, top), PlanPoint(startDisplay, bottom))
-            Plan3dOpeningDimension.RIGHT -> line(PlanPoint(endDisplay, top), PlanPoint(endDisplay, bottom))
-            Plan3dOpeningDimension.OFFSET, Plan3dOpeningDimension.SILL -> Unit
-        }
-    }
+/**
+ * A small empty marker of an unmeasured side: a hollow chip with a plus, so a selected opening
+ * shows which sides still have no measurement. It carries no number on purpose.
+ */
+private fun DrawScope.drawEmptyMarker(rect: Plan3dLabelRect, color: Color) {
+    val radius = CornerRadius(rect.heightPx / 2f)
+    val topLeft = Offset(rect.leftPx, rect.topPx)
+    val size = Size(rect.widthPx, rect.heightPx)
+    drawRoundRect(
+        color = color.copy(alpha = 0.10f),
+        topLeft = topLeft,
+        size = size,
+        cornerRadius = radius,
+    )
+    drawRoundRect(
+        color = color,
+        topLeft = topLeft,
+        size = size,
+        cornerRadius = radius,
+        style = Stroke(width = 1.dp.toPx()),
+    )
+    val arm = rect.widthPx * 0.22f
+    val stroke = 1.2f.dp.toPx()
+    drawLine(
+        color = color,
+        start = Offset(rect.centerXPx - arm, rect.centerYPx),
+        end = Offset(rect.centerXPx + arm, rect.centerYPx),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = color,
+        start = Offset(rect.centerXPx, rect.centerYPx - arm),
+        end = Offset(rect.centerXPx, rect.centerYPx + arm),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
 }
 
 /**
- * Text layouts of the six numbers of one opening, measured once for a given rect and unit.
+ * Text layouts of the numbers of one opening, measured once for a given rect and unit.
  *
- * Hit testing and drawing call this separately but get the same sizes, so a tap opens the label
- * the user sees. A side whose measurement the rectangle cannot hold carries the `≈` mark.
+ * Only a measured side gets text; an unmeasured side returns an empty layout and the layout layer
+ * draws an empty marker instead. The two bindings always have a value because they are positions.
+ * Hit testing and drawing call this separately but get the same sizes. A side whose measurement
+ * the rectangle cannot hold carries the `≈` mark.
  */
 private fun dimensionLabelLayouts(
     rect: Plan3dOpeningRect,
@@ -867,7 +925,11 @@ private fun dimensionLabelLayouts(
     style: TextStyle,
 ): Map<Plan3dOpeningDimension, TextLayoutResult> =
     Plan3dOpeningDimension.entries.associateWith { dimension ->
-        val value = Plan3dOpeningDimensions.displayedMm(rect, dimension)
+        val value = if (dimension.isSide) {
+            Plan3dOpeningDimensions.measuredMm(rect, dimension)
+        } else {
+            Plan3dOpeningDimensions.displayedMm(rect, dimension)
+        }
         val mark = if (Plan3dOpeningDimensions.isMismatched(rect, dimension)) {
             MISMATCH_MARK
         } else {

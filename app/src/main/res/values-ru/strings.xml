@@ -587,9 +587,11 @@
     <string name="plan3d_opening_hint">Коснитесь проёма, чтобы изменить его</string>
     <string name="plan3d_add_opening_hint">Добавьте на стену окна и двери</string>
     <string name="plan3d_add_mode_hint">Проведите по стене, чтобы нарисовать проём, или коснитесь, чтобы поставить размер по умолчанию</string>
-    <string name="plan3d_opening_gesture_hint">Перетащите проём, чтобы переместить; угол — изменить размер; тап по ребру или размеру — задать его</string>
+    <string name="plan3d_opening_gesture_hint">Перетащите проём, чтобы переместить; угол — изменить размер; коснитесь ребра или пустого маркера, чтобы задать размер</string>
     <string name="plan3d_dimension_title">Размер проёма</string>
     <string name="plan3d_opening_values">Значения</string>
+    <string name="plan3d_dimension_drawn_hint">на чертеже: %1$s</string>
+    <string name="plan3d_opening_sides_hint">Пустая сторона остаётся неизмеренной.</string>
     <string name="plan3d_opening_overlap">Проёмы перекрываются</string>
     <string name="plan3d_calculations">Площади</string>
     <string name="plan3d_calculation_walls">Стены</string>

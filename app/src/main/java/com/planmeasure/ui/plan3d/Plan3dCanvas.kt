@@ -40,8 +40,6 @@ internal data class Plan3dPalette(
     val outline: Color,
     val selectedOutline: Color,
     val opening: Color,
-    val offsetArrow: Color,
-    val offsetArrowHalo: Color,
 )
 
 @Composable
@@ -55,8 +53,6 @@ internal fun rememberPlan3dPalette(): Plan3dPalette {
         outline = colors.outline,
         selectedOutline = colors.primary,
         opening = colors.surface,
-        offsetArrow = colors.onPrimary,
-        offsetArrowHalo = colors.onSurface,
     )
 }
 
@@ -259,40 +255,7 @@ internal fun DrawScope.drawPlan3dFaces(
     // cross a slab occlude each other correctly instead of being painted wholly in front or behind
     // (ADR 0040).
     drawImage(rasterizer.image(rasterFaces, width, height))
-
-    if (!showOpeningHoles || selectedEdgeId == null) return
-    val selectedFace = faces.firstOrNull { it.face.edgeId == selectedEdgeId } ?: return
-    val start = selectedFace.outer.getOrNull(0) ?: return
-    val end = selectedFace.outer.getOrNull(1) ?: return
-    val top = selectedFace.outer.getOrNull(3) ?: return
-    // The offset of an opening is measured from the start of the edge, which is invisible in 3D.
-    // A short arrow along the bottom of the selected wall shows where the count starts and which
-    // way it grows, so a wall seen from the inside is no longer confusing.
-    val up = Offset(top.x - start.x, top.y - start.y)
-    val upLength = up.getDistance()
-    val inset = if (upLength > 0f) up / upLength * 10.dp.toPx() else Offset.Zero
-    val arrowStart = Offset(start.x, start.y) + inset
-    val arrowEnd = Offset(
-        start.x + (end.x - start.x) * OFFSET_ARROW_FRACTION,
-        start.y + (end.y - start.y) * OFFSET_ARROW_FRACTION,
-    ) + inset
-    // The selected wall is filled with `primary`, but an opening on it is a light panel. A halo in
-    // the opposite tone keeps the arrow readable on both.
-    drawPlan3dOffsetArrow(
-        start = arrowStart,
-        end = arrowEnd,
-        color = palette.offsetArrowHalo,
-        strokeWidth = 4.dp.toPx(),
-    )
-    drawPlan3dOffsetArrow(
-        start = arrowStart,
-        end = arrowEnd,
-        color = palette.offsetArrow,
-        strokeWidth = 2.dp.toPx(),
-    )
 }
-
-private const val OFFSET_ARROW_FRACTION = 0.35f
 
 /**
  * Alpha of the ceiling fill. It is deliberately low: the model is meant to be read from above, and
