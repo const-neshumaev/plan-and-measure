@@ -628,9 +628,9 @@
     <string name="plan3d_error_create">Не удалось создать 3D план</string>
     <string name="plan3d_error_save">Не удалось сохранить 3D план</string>
     <string name="plan3d_error_delete">Не удалось удалить 3D план</string>
-    <string name="plan3d_error_split_opening">Стену с проёмами нельзя делить</string>
+    <string name="plan3d_error_split_opening">Нельзя разделить стену через проём</string>
     <string name="plan3d_error_merge_refused">Эти стены нельзя объединить: они не образуют одну прямую</string>
-    <string name="plan3d_error_merge_opening">Стену с проёмами нельзя объединить</string>
+    <string name="plan3d_error_anchor_openings">Не удалось пересчитать привязку проёма: у основания нет масштаба</string>
     <string name="plan3d_error_merge_scale">Нельзя объединить: поднятая модель потеряет масштаб; оставьте хотя бы один размер</string>
     <string name="plan3d_delete_title">Удалить 3D план?</string>
     <string name="plan3d_delete_text">3D план «%1$s» будет удалён.</string>

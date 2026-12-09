@@ -111,6 +111,88 @@ class Plan3dGeometryTest {
         )
     }
 
+    @Test
+    fun splittingAWallKeepsOpeningsOnTheirHalves() {
+        val openings = listOf(
+            opening(id = "first", offset = "100", width = 200.0),
+            opening(id = "second", offset = "1000", width = 300.0),
+        )
+
+        val result = requireNotNull(
+            Plan3dGeometry.splitOpeningAnchors(
+                openings = openings,
+                edgeId = "e1",
+                secondEdgeId = "e2",
+                splitOffsetMm = 500.0,
+            ),
+        )
+
+        assertEquals("e1", result[0].edgeId)
+        assertEquals(100.0, result[0].offsetMm.toDouble(), TOLERANCE)
+        assertEquals("e2", result[1].edgeId)
+        assertEquals(500.0, result[1].offsetMm.toDouble(), TOLERANCE)
+    }
+
+    @Test
+    fun openingTouchingTheSplitStaysOnItsOwnSide() {
+        val openings = listOf(
+            opening(id = "before", offset = "300", width = 200.0),
+            opening(id = "after", offset = "500", width = 100.0),
+        )
+
+        val result = requireNotNull(
+            Plan3dGeometry.splitOpeningAnchors(openings, "e1", "e2", 500.0),
+        )
+
+        assertEquals("e1", result[0].edgeId)
+        assertEquals(300.0, result[0].offsetMm.toDouble(), TOLERANCE)
+        assertEquals("e2", result[1].edgeId)
+        assertEquals(0.0, result[1].offsetMm.toDouble(), TOLERANCE)
+    }
+
+    @Test
+    fun splittingThroughAnOpeningIsRefused() {
+        val openings = listOf(opening(id = "crossing", offset = "400", width = 300.0))
+
+        assertNull(Plan3dGeometry.splitOpeningAnchors(openings, "e1", "e2", 500.0))
+    }
+
+    @Test
+    fun splittingRefusesAnUnreadableOpening() {
+        val openings = listOf(opening(id = "bad", offset = "unknown", width = 300.0))
+
+        assertNull(Plan3dGeometry.splitOpeningAnchors(openings, "e1", "e2", 500.0))
+    }
+
+    @Test
+    fun mergingAWallKeepsOpeningAtTheSamePlace() {
+        val openings = listOf(opening(id = "o", offset = "200", width = 100.0))
+
+        val result = requireNotNull(
+            Plan3dGeometry.shiftOpeningAnchors(
+                openings = openings,
+                removedEdgeId = "e1",
+                keptEdgeId = "e2",
+                keptLengthMm = 800.0,
+            ),
+        )
+
+        assertEquals("e2", result.single().edgeId)
+        assertEquals(1000.0, result.single().offsetMm.toDouble(), TOLERANCE)
+    }
+
+    private fun opening(
+        id: String,
+        offset: String,
+        width: Double,
+    ): Plan3dOpening = Plan3dOpening(
+        id = id,
+        edgeId = "e1",
+        offsetMm = offset,
+        widthMm = width.toString(),
+        heightMm = 1000.0.toString(),
+    )
+
     private fun rect(
         offset: Double,
         bottom: Double,

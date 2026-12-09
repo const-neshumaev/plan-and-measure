@@ -4,6 +4,7 @@ import com.planmeasure.measurements.MeasurementSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -981,6 +982,186 @@ class PlanEditingTest {
         assertEquals(dimension, aligned.edges.single().dimension)
         // Aligning shortens the slanted wall, so the value no longer matches the drawing.
         assertTrue(PlanScale.isMismatched(aligned, edge.id))
+    }
+
+    @Test
+    fun drawingFromTheMiddleOfAWallSplitsIt() {
+        val wall = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+        val edge = wall.edges.single()
+
+        val result = PlanEditing.addSegmentDetailed(
+            document = wall,
+            from = PlanPoint(6.0, 2.2),
+            to = PlanPoint(6.0, 8.0),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertNotSame(wall, result.document)
+        assertEquals(1, result.splits.size)
+        assertEquals(3, result.document.edgeCount)
+        val split = result.splits.single()
+        assertEquals(edge.id, split.edgeId)
+        assertTrue(result.document.edges.any { it.id == split.secondEdgeId })
+        assertEquals(3, result.document.edges.count {
+            it.startNodeId == split.nodeId || it.endNodeId == split.nodeId
+        })
+    }
+
+    @Test
+    fun drawingThatEndsOnAWallSplitsIt() {
+        val wall = segment(emptyPlan(), 2.0, 10.0, 10.0, 10.0)
+
+        val result = PlanEditing.addSegmentDetailed(
+            document = wall,
+            from = PlanPoint(2.0, 8.0),
+            to = PlanPoint(6.0, 10.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertEquals(1, result.splits.size)
+        assertEquals(3, result.document.edgeCount)
+        val split = result.splits.single()
+        assertEquals(3, result.document.edges.count {
+            it.startNodeId == split.nodeId || it.endNodeId == split.nodeId
+        })
+    }
+
+    @Test
+    fun drawingBetweenTwoPointsOfOneWallIsRefused() {
+        val wall = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+
+        val result = PlanEditing.addSegmentDetailed(
+            document = wall,
+            from = PlanPoint(4.0, 2.2),
+            to = PlanPoint(7.0, 2.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertSame(wall, result.document)
+        assertTrue(result.splits.isEmpty())
+    }
+
+    @Test
+    fun drawingAlongAnExistingWallIsRefused() {
+        val wall = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+
+        val same = PlanEditing.addSegment(
+            document = wall,
+            from = PlanPoint(2.0, 2.0),
+            to = PlanPoint(8.0, 2.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertSame(wall, same)
+    }
+
+    @Test
+    fun drawingFromInsideAWallPastItsEndIsRefused() {
+        val wall = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+
+        val same = PlanEditing.addSegment(
+            document = wall,
+            from = PlanPoint(6.0, 2.2),
+            to = PlanPoint(12.0, 2.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertSame(wall, same)
+    }
+
+    @Test
+    fun draggingNodeOntoAWallSplitsItAndSharesTheNode() {
+        var plan = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+        plan = segment(plan, 6.0, 6.0, 6.0, 8.0)
+        val node = plan.nodes.first { it.x == 6.0 && it.y == 6.0 }
+
+        val result = PlanEditing.moveNodeDetailed(
+            document = plan,
+            nodeId = node.id,
+            to = PlanPoint(6.0, 2.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertNotSame(plan, result.document)
+        assertEquals(1, result.splits.size)
+        assertEquals(node.id, result.splits.single().nodeId)
+        assertEquals(3, result.document.edgeCount)
+        assertEquals(PlanPoint(6.0, 2.0), positionOf(result.document, node.id))
+        assertEquals(3, result.document.edges.count {
+            it.startNodeId == node.id || it.endNodeId == node.id
+        })
+    }
+
+    @Test
+    fun draggingNodeAlongItsOwnWallDoesNotSplitIt() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+        val node = plan.nodes.first { it.x == 10.0 && it.y == 2.0 }
+
+        val result = PlanEditing.moveNodeDetailed(
+            document = plan,
+            nodeId = node.id,
+            to = PlanPoint(8.0, 2.2),
+            magnetRadius = 0.5,
+            newId = ids,
+        )
+
+        assertTrue(result.splits.isEmpty())
+        assertEquals(1, result.document.edgeCount)
+        assertEquals(PlanPoint(8.0, 2.0), positionOf(result.document, node.id))
+    }
+
+    @Test
+    fun removingABranchOfATJunctionMergesTheWallHalves() {
+        var plan = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+        plan = segment(plan, 6.0, 2.0, 6.0, 8.0)
+        val branch = plan.contours.last().edges.single()
+
+        val result = PlanEditing.removeEdgeDetailed(plan, branch.id, ids)
+
+        assertEquals(1, result.merges.size)
+        assertEquals(1, result.document.edgeCount)
+        assertEquals(2, result.document.nodes.size)
+    }
+
+    @Test
+    fun removingOneRayOfAStarKeepsTheJunctionUntilTheLastExtraRayIsGone() {
+        var plan = segment(emptyPlan(), 2.0, 2.0, 10.0, 2.0)
+        plan = segment(plan, 6.0, 2.0, 6.0, 8.0)
+        val firstBranch = plan.contours.last().edges.single()
+        plan = segment(plan, 6.0, 2.0, 10.0, 6.0)
+        val secondBranch = plan.contours.last().edges.single()
+
+        val afterFirst = PlanEditing.removeEdgeDetailed(plan, firstBranch.id, ids)
+
+        assertTrue(afterFirst.merges.isEmpty())
+        assertEquals(3, afterFirst.document.edgeCount)
+
+        val afterSecond = PlanEditing.removeEdgeDetailed(afterFirst.document, secondBranch.id, ids)
+
+        assertEquals(1, afterSecond.merges.size)
+        assertEquals(1, afterSecond.document.edgeCount)
+    }
+
+    @Test
+    fun splitEventCarriesTheFirstHalfLengthInMillimeters() {
+        val plan = segment(emptyPlan(), 2.0, 2.0, 8.0, 2.0).let { document ->
+            document.copy(mmPerUnit = 500.0, scaleEdgeId = document.edges.single().id)
+        }
+
+        val result = PlanEditing.splitEdgeDetailed(
+            document = plan,
+            edgeId = plan.edges.single().id,
+            at = PlanPoint(5.0, 2.0),
+            newId = ids,
+        )
+
+        assertEquals(1500.0, requireNotNull(result.splits.single().firstLengthMm), 1e-9)
     }
 
     private fun collinearPair(

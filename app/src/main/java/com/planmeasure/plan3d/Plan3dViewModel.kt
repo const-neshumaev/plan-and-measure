@@ -9,6 +9,8 @@ import com.planmeasure.measurements.MeasurementSource
 import com.planmeasure.plans.PlanAxis
 import com.planmeasure.plans.PlanDimension
 import com.planmeasure.plans.PlanDocument
+import com.planmeasure.plans.PlanEdgeMergeEvent
+import com.planmeasure.plans.PlanEdgeSplitEvent
 import com.planmeasure.plans.PlanEditing
 import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanRectify
@@ -234,12 +236,16 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addBaseSegment(from: PlanPoint, to: PlanPoint, magnetRadius: Double) {
         val current = _openPlan.value ?: return
-        commitBase(PlanEditing.addSegment(current.base, from, to, magnetRadius, ::newId))
+        val result = PlanEditing.addSegmentDetailed(current.base, from, to, magnetRadius, ::newId)
+        if (result.document === current.base) return
+        applyBaseSplits(current, result.document, result.splits)
     }
 
     fun moveBaseNode(nodeId: String, to: PlanPoint, magnetRadius: Double) {
         val current = _openPlan.value ?: return
-        commitBase(PlanEditing.moveNode(current.base, nodeId, to, magnetRadius))
+        val result = PlanEditing.moveNodeDetailed(current.base, nodeId, to, magnetRadius, ::newId)
+        if (result.document === current.base) return
+        applyBaseSplits(current, result.document, result.splits)
     }
 
     fun moveBaseEdge(edgeId: String, from: PlanPoint, to: PlanPoint) {
@@ -247,68 +253,57 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         commitBase(PlanEditing.moveEdge(current.base, edgeId, from, to))
     }
 
-    /** Removes the wall and every opening on it; the caller confirms the loss first. */
+    /**
+     * Removes the wall and every opening on it; the caller confirms the loss first.
+     *
+     * Deleting the last branch of a T junction also merges the two halves of the straight wall it
+     * was attached to. Their openings move to the merged wall and keep their position (ADR 0046).
+     */
     fun removeBaseEdge(edgeId: String) {
         val current = _openPlan.value ?: return
-        val updated = PlanEditing.removeEdge(current.base, edgeId, ::newId)
-        if (updated === current.base) return
-        commit(
-            current.copy(
-                base = updated.copy(updatedAt = System.currentTimeMillis()),
-                openings = current.openings.filterNot { it.edgeId == edgeId },
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        val result = PlanEditing.removeEdgeDetailed(current.base, edgeId, ::newId)
+        if (result.document === current.base) return
+        val remainingOpenings = current.openings.filterNot { it.edgeId == edgeId }
+        when (val anchored = applyBaseMerges(remainingOpenings, current.calculations, result.merges)) {
+            is BaseAnchor.Applied -> {
+                val now = System.currentTimeMillis()
+                commit(
+                    current.copy(
+                        base = result.document.copy(updatedAt = now),
+                        openings = anchored.openings,
+                        calculations = anchored.calculations,
+                        updatedAt = now,
+                    ),
+                )
+            }
+
+            BaseAnchor.NoScale -> report(R.string.plan3d_error_anchor_openings)
+        }
     }
 
     /**
-     * Splits the wall unless an opening hangs on it.
+     * Splits the wall. An opening may stay on either half, but the split point must not cross one.
      *
-     * Moving an opening to one of the halves automatically would silently change what the measured
-     * width belongs to, so the user has to remove the opening first.
+     * The first half keeps the edge id and the second gets a new one. An opening beyond the split
+     * moves to the second half and loses the split distance from its offset, so it keeps the same
+     * place on the wall (ADR 0046). A split through an opening is refused, because moving the
+     * opening to one half would silently change what its measured width belongs to.
      */
     fun splitBaseEdge(edgeId: String, at: PlanPoint) {
         val current = _openPlan.value ?: return
-        if (current.openings.any { it.edgeId == edgeId }) {
-            report(R.string.plan3d_error_split_opening)
-            return
-        }
-        val updated = PlanEditing.splitEdge(current.base, edgeId, at, ::newId)
-        if (updated === current.base) return
-        // The first half keeps the edge id and the second gets a new one. A wall calculation that
-        // selected the whole wall must follow both halves, otherwise its area silently shrinks.
-        val added = updated.edges.map { it.id }.toSet() - current.base.edges.map { it.id }.toSet()
-        val calculations = if (added.isEmpty()) {
-            current.calculations
-        } else {
-            current.calculations.map { calculation ->
-                if (calculation.kind == Plan3dCalculationKind.WALLS &&
-                    edgeId in calculation.edgeIds
-                ) {
-                    calculation.copy(edgeIds = (calculation.edgeIds + added).distinct())
-                } else {
-                    calculation
-                }
-            }
-        }
-        val now = System.currentTimeMillis()
-        commit(
-            current.copy(
-                base = updated.copy(updatedAt = now),
-                calculations = calculations,
-                updatedAt = now,
-            ),
-        )
+        val result = PlanEditing.splitEdgeDetailed(current.base, edgeId, at, ::newId)
+        if (result.document === current.base) return
+        applyBaseSplits(current, result.document, result.splits)
     }
 
     /**
      * Joins the two base edges meeting at [nodeId] when that keeps the model measurable and its
      * openings attached.
      *
-     * An opening belongs to a wall that would stop existing, so the user has to remove it first.
-     * A raised model needs a scale: merging a measured half with an unmeasured one drops the
-     * dimension, and if it was the only one the walls would collapse. Both refusals are reported
-     * instead of changing the model silently.
+     * Openings of the removed half move to the merged wall and keep their absolute position. A
+     * raised model still needs a scale: merging a measured half with an unmeasured one drops the
+     * dimension, and if it was the only one the walls would collapse. Refusals are reported instead
+     * of changing the model silently.
      */
     fun mergeBaseEdges(nodeId: String) {
         val current = _openPlan.value ?: return
@@ -317,39 +312,32 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
             report(R.string.plan3d_error_merge_refused)
             return
         }
-        if (current.openings.any {
-                it.edgeId == candidate.keptEdgeId || it.edgeId == candidate.removedEdgeId
-            }
-        ) {
-            report(R.string.plan3d_error_merge_opening)
-            return
-        }
         val updated = PlanEditing.mergeEdgesAtNode(current.base, nodeId)
         if (updated === current.base) return
         if (current.isRaised && updated.mmPerUnit == null) {
             report(R.string.plan3d_error_merge_scale)
             return
         }
-        // A wall calculation that selected the removed half must keep measuring the whole wall.
-        val calculations = current.calculations.map { calculation ->
-            if (candidate.removedEdgeId !in calculation.edgeIds) {
-                calculation
-            } else {
-                calculation.copy(
-                    edgeIds = calculation.edgeIds
-                        .map { if (it == candidate.removedEdgeId) candidate.keptEdgeId else it }
-                        .distinct(),
+        val merge = PlanEdgeMergeEvent(
+            keptEdgeId = candidate.keptEdgeId,
+            removedEdgeId = candidate.removedEdgeId,
+            keptLengthMm = Plan3dGeometry.edgeLengthMm(current, candidate.keptEdgeId),
+        )
+        when (val anchored = applyBaseMerges(current.openings, current.calculations, listOf(merge))) {
+            is BaseAnchor.Applied -> {
+                val now = System.currentTimeMillis()
+                commit(
+                    current.copy(
+                        base = updated.copy(updatedAt = now),
+                        openings = anchored.openings,
+                        calculations = anchored.calculations,
+                        updatedAt = now,
+                    ),
                 )
             }
+
+            BaseAnchor.NoScale -> report(R.string.plan3d_error_anchor_openings)
         }
-        val now = System.currentTimeMillis()
-        commit(
-            current.copy(
-                base = updated.copy(updatedAt = now),
-                calculations = calculations,
-                updatedAt = now,
-            ),
-        )
     }
 
     fun alignBaseEdge(edgeId: String, axis: PlanAxis) {
@@ -737,6 +725,96 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------------------------------------
+
+    /** Commits a base change and mirrors the splits in the openings and wall calculations. */
+    private fun applyBaseSplits(
+        current: Plan3dDocument,
+        base: PlanDocument,
+        splits: List<PlanEdgeSplitEvent>,
+    ) {
+        var openings = current.openings
+        var calculations = current.calculations
+        splits.forEach { split ->
+            if (openings.any { it.edgeId == split.edgeId }) {
+                val splitOffsetMm = split.firstLengthMm
+                if (splitOffsetMm == null) {
+                    report(R.string.plan3d_error_anchor_openings)
+                    return
+                }
+                openings = Plan3dGeometry.splitOpeningAnchors(
+                    openings = openings,
+                    edgeId = split.edgeId,
+                    secondEdgeId = split.secondEdgeId,
+                    splitOffsetMm = splitOffsetMm,
+                ) ?: run {
+                    report(R.string.plan3d_error_split_opening)
+                    return
+                }
+            }
+            calculations = calculations.map { calculation ->
+                if (calculation.kind == Plan3dCalculationKind.WALLS &&
+                    split.edgeId in calculation.edgeIds
+                ) {
+                    calculation.copy(
+                        edgeIds = (calculation.edgeIds + split.secondEdgeId).distinct(),
+                    )
+                } else {
+                    calculation
+                }
+            }
+        }
+        val now = System.currentTimeMillis()
+        commit(
+            current.copy(
+                base = base.copy(updatedAt = now),
+                openings = openings,
+                calculations = calculations,
+                updatedAt = now,
+            ),
+        )
+    }
+
+    private sealed interface BaseAnchor {
+        data class Applied(
+            val openings: List<Plan3dOpening>,
+            val calculations: List<Plan3dCalculation>,
+        ) : BaseAnchor
+
+        data object NoScale : BaseAnchor
+    }
+
+    /** Mirrors merges in openings and calculations, or refuses when an anchor cannot be moved. */
+    private fun applyBaseMerges(
+        openings: List<Plan3dOpening>,
+        calculations: List<Plan3dCalculation>,
+        merges: List<PlanEdgeMergeEvent>,
+    ): BaseAnchor {
+        var currentOpenings = openings
+        var currentCalculations = calculations
+        merges.forEach { merge ->
+            if (currentOpenings.any { it.edgeId == merge.removedEdgeId }) {
+                val keptLengthMm = merge.keptLengthMm ?: return BaseAnchor.NoScale
+                currentOpenings = Plan3dGeometry.shiftOpeningAnchors(
+                    openings = currentOpenings,
+                    removedEdgeId = merge.removedEdgeId,
+                    keptEdgeId = merge.keptEdgeId,
+                    keptLengthMm = keptLengthMm,
+                ) ?: return BaseAnchor.NoScale
+            }
+            currentCalculations = currentCalculations.map { calculation ->
+                if (merge.removedEdgeId !in calculation.edgeIds) {
+                    calculation
+                } else {
+                    calculation.copy(
+                        edgeIds = calculation.edgeIds
+                            .map { if (it == merge.removedEdgeId) merge.keptEdgeId else it }
+                            .distinct(),
+                    )
+                }
+            }
+        }
+        return BaseAnchor.Applied(currentOpenings, currentCalculations)
+    }
 
     private fun newBase(name: String, unit: LengthUnit, source: PlanDocument?): PlanDocument {
         val now = System.currentTimeMillis()

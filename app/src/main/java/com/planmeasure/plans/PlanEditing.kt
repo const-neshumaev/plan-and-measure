@@ -4,6 +4,7 @@ import com.planmeasure.units.Length
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -25,6 +26,44 @@ import kotlin.math.hypot
 /** Axis a wall is pulled to by [PlanEditing.alignEdge]. */
 enum class PlanAxis { HORIZONTAL, VERTICAL }
 
+/**
+ * One edge split performed as a side effect of a gesture.
+ *
+ * The first half keeps [edgeId], the second half is [secondEdgeId] and starts at [nodeId].
+ * [firstLengthMm] is the drawn length of the first half in millimeters, or `null` while the plan has
+ * no scale; a caller that keeps extra data on edges (a 3D opening) uses it to move an anchor.
+ */
+data class PlanEdgeSplitEvent(
+    val edgeId: String,
+    val secondEdgeId: String,
+    val nodeId: String,
+    val firstLengthMm: Double?,
+)
+
+/**
+ * One collinear merge performed after an edge was removed.
+ *
+ * The merged edge keeps [keptEdgeId] and spans the removed half, whose openings must be shifted by
+ * [keptLengthMm] to stay at the same place on the wall.
+ */
+data class PlanEdgeMergeEvent(
+    val keptEdgeId: String,
+    val removedEdgeId: String,
+    val keptLengthMm: Double?,
+)
+
+/**
+ * Result of a gesture that may split or merge edges beside its main effect.
+ *
+ * A plain plan only needs [document], while a 3D plan mirrors the topology in its openings and
+ * wall calculations and therefore reads [splits] and [merges].
+ */
+data class PlanEditResult(
+    val document: PlanDocument,
+    val splits: List<PlanEdgeSplitEvent> = emptyList(),
+    val merges: List<PlanEdgeMergeEvent> = emptyList(),
+)
+
 object PlanEditing {
 
     /**
@@ -35,12 +74,20 @@ object PlanEditing {
      */
     private const val MERGE_COLLINEAR_TOLERANCE = 1e-9
 
+    /** Tolerance of "this point lies on that wall"; the geometry is exact after a projection. */
+    private const val EDGE_ATTACH_EPSILON = 1e-9
+
     /**
      * Adds a segment from [from] to [to] snapped by [PlanGeometry].
      *
      * [newId] is called for every node, edge and contour that has to be created. A segment pulled
      * past the border grows the sheet. Returns the same instance when the gesture produces no
      * usable segment.
+     *
+     * An end that lands on a wall splits it like an inserted point (ADR 0044): the new segment
+     * shares the fresh node, so a T junction is a real node instead of a vertex floating on a wall.
+     * A segment that would overlap an existing wall is refused, because it would duplicate the wall
+     * and its area.
      */
     fun addSegment(
         document: PlanDocument,
@@ -48,35 +95,70 @@ object PlanEditing {
         to: PlanPoint,
         magnetRadius: Double,
         newId: () -> String,
-    ): PlanDocument {
-        val magnetStart = PlanGeometry.nearestNode(document.nodes, from, magnetRadius)
-        val startNode = magnetStart ?: PlanGeometry.snapToGrid(from).let {
-            PlanNode(id = newId(), x = it.x, y = it.y)
-        }
+    ): PlanDocument = addSegmentDetailed(document, from, to, magnetRadius, newId).document
+
+    /** [addSegment] plus the walls it split, for a caller that stores data on edges. */
+    fun addSegmentDetailed(
+        document: PlanDocument,
+        from: PlanPoint,
+        to: PlanPoint,
+        magnetRadius: Double,
+        newId: () -> String,
+    ): PlanEditResult {
+        val start = resolveStart(document, from, magnetRadius, newId)
+        var current = start.document
+        val splits = mutableListOf<PlanEdgeSplitEvent>()
+        start.split?.let { splits += it }
+        val startNode = start.node
         val startPoint = PlanPoint(startNode.x, startNode.y)
 
-        val snap = PlanGeometry.snapSegment(document.nodes, startPoint, to, magnetRadius)
-            ?: return document
-        val endNode = snap.node ?: PlanNode(id = newId(), x = snap.point.x, y = snap.point.y)
-        if (endNode.id == startNode.id) return document
+        val candidate = endCandidate(current, startPoint, to, magnetRadius)
+            ?: return PlanEditResult(document)
+        if (candidate.node?.id == startNode.id) return PlanEditResult(document)
+        if (current.segmentOverlapsWall(startPoint, candidate.point)) {
+            return PlanEditResult(document)
+        }
 
-        val nodes = document.nodes
+        val end = when {
+            candidate.node != null -> EndpointResolution(current, candidate.node)
+            candidate.edgeId != null -> {
+                val split = splitEdgeAt(current, candidate.edgeId, candidate.point, null, newId)
+                    ?: return PlanEditResult(document)
+                current = split.document
+                splits += split.event
+                EndpointResolution(
+                    document = current,
+                    node = current.nodes.first { it.id == split.event.nodeId },
+                )
+            }
+
+            else -> EndpointResolution(
+                document = current,
+                node = PlanNode(id = newId(), x = candidate.point.x, y = candidate.point.y),
+            )
+        }
+        current = end.document
+        val endNode = end.node
+        if (endNode.id == startNode.id) return PlanEditResult(document)
+
+        val nodes = current.nodes
             .plusIfAbsent(startNode)
             .plusIfAbsent(endNode)
         val edge = PlanEdge(id = newId(), startNodeId = startNode.id, endNodeId = endNode.id)
 
-        val contourIndex = document.contours.indexOfLast { contour ->
+        val contourIndex = current.contours.indexOfLast { contour ->
             !contour.isClosed && contour.edges.lastOrNull()?.endNodeId == startNode.id
         }
         val contours = if (contourIndex >= 0) {
-            document.contours.mapIndexed { index, contour ->
+            current.contours.mapIndexed { index, contour ->
                 if (index == contourIndex) contour.copy(edges = contour.edges + edge) else contour
             }
         } else {
-            document.contours + PlanContour(id = newId(), edges = listOf(edge))
+            current.contours + PlanContour(id = newId(), edges = listOf(edge))
         }
 
-        return document.copy(nodes = nodes, contours = contours).withWorldFittingDrawing()
+        val updated = current.copy(nodes = nodes, contours = contours).withWorldFittingDrawing()
+        return PlanEditResult(updated, splits = splits)
     }
 
     /**
@@ -84,9 +166,10 @@ object PlanEditing {
      *
      * A node is shared by every edge that touches it, so the whole shape follows it. Dropping the
      * node on another vertex welds the two together: the edges of the moved node are reattached to
-     * the target, and the empty node disappears. A node pulled past the border grows the sheet.
-     * Returns the same instance when the node is unknown, the target would collapse an incident
-     * edge or welding would create two walls between the same pair of nodes.
+     * the target, and the empty node disappears. Dropping it on a wall splits the wall and shares
+     * the moved node, so the junction is real (ADR 0044). A node pulled past the border grows the
+     * sheet. Returns the same instance when the node is unknown, the target would collapse an
+     * incident edge or welding would create two walls between the same pair of nodes.
      *
      * [magnetRadius] is in world units and comes from the same screen distance as the magnet of a
      * drawn segment, so both tools feel alike.
@@ -96,27 +179,66 @@ object PlanEditing {
         nodeId: String,
         to: PlanPoint,
         magnetRadius: Double = 0.0,
-    ): PlanDocument {
-        val node = document.nodes.firstOrNull { it.id == nodeId } ?: return document
+        newId: () -> String = { UUID.randomUUID().toString() },
+    ): PlanDocument = moveNodeDetailed(document, nodeId, to, magnetRadius, newId).document
+
+    /** [moveNode] plus the wall it may split when the node lands on it (ADR 0044). */
+    fun moveNodeDetailed(
+        document: PlanDocument,
+        nodeId: String,
+        to: PlanPoint,
+        magnetRadius: Double = 0.0,
+        newId: () -> String = { UUID.randomUUID().toString() },
+    ): PlanEditResult {
+        val node = document.nodes.firstOrNull { it.id == nodeId } ?: return PlanEditResult(document)
         val target = PlanGeometry.snapNodeMove(
             nodes = document.nodes,
             edges = document.edges,
             node = node,
             raw = to,
             magnetRadius = magnetRadius,
-        ) ?: return document
+            contours = document.contours,
+        ) ?: return PlanEditResult(document)
 
         val targetNode = PlanGeometry.nodeAt(document.nodes, target, excludeId = node.id)
         if (targetNode != null) {
-            return document.mergeNodeInto(movedId = node.id, targetId = targetNode.id) ?: document
+            val merged = document.mergeNodeInto(movedId = node.id, targetId = targetNode.id)
+                ?: return PlanEditResult(document)
+            return PlanEditResult(merged)
         }
 
-        if (target.x == node.x && target.y == node.y) return document
-        return document.copy(
+        if (target.x == node.x && target.y == node.y) return PlanEditResult(document)
+        val moved = document.copy(
             nodes = document.nodes.map { current ->
                 if (current.id == nodeId) current.copy(x = target.x, y = target.y) else current
             },
-        ).withWorldFittingDrawing()
+        )
+
+        // The node itself becomes the split point, so the target wall shares it instead of growing a
+        // second vertex on top. Neighbouring walls are excluded: splitting one there would fold it
+        // into a loop through its own endpoint.
+        val incident = document.edges
+            .filter { it.startNodeId == node.id || it.endNodeId == node.id }
+            .map { it.id }
+            .toSet()
+        val edge = PlanGeometry.snapToEdge(
+            nodes = document.nodes,
+            contours = document.contours,
+            raw = to,
+            radius = magnetRadius,
+            excludeEdgeIds = incident,
+        )
+        if (edge != null && edge.endpointNode == null && edge.point == target) {
+            val split = splitEdgeAt(moved, edge.edge.id, target, node.id, newId)
+            if (split != null) {
+                return PlanEditResult(
+                    document = split.document.withWorldFittingDrawing(),
+                    splits = listOf(split.event),
+                )
+            }
+        }
+
+        return PlanEditResult(moved.withWorldFittingDrawing())
     }
 
     /**
@@ -230,14 +352,53 @@ object PlanEditing {
      * A contour is a chain of connected edges, so removing a middle edge splits it: the leftovers
      * become separate contours instead of one contour whose edges are no longer connected.
      * [newId] is called for the contours created by a split.
+     *
+     * Removing the last wall of a T junction leaves the two collinear halves of the straight wall
+     * behind; they are merged back, so deleting a branch restores the wall it was attached to. The
+     * merge follows [mergeEdgesAtNode] and therefore happens only when exactly two walls remain at
+     * the node; a star with more rays keeps its junction until the last extra ray is removed
+     * (ADR 0045).
      */
     fun removeEdge(
         document: PlanDocument,
         edgeId: String,
         newId: () -> String,
-    ): PlanDocument {
-        if (document.edges.none { it.id == edgeId }) return document
+    ): PlanDocument = removeEdgeDetailed(document, edgeId, newId).document
 
+    /** [removeEdge] plus the collinear merges it caused, for a caller that stores data on edges. */
+    fun removeEdgeDetailed(
+        document: PlanDocument,
+        edgeId: String,
+        newId: () -> String,
+    ): PlanEditResult {
+        val edge = document.edges.firstOrNull { it.id == edgeId }
+            ?: return PlanEditResult(document)
+        val endpoints = listOf(edge.startNodeId, edge.endNodeId).distinct()
+
+        var current = removeEdgeOnly(document, edgeId, newId)
+        val merges = mutableListOf<PlanEdgeMergeEvent>()
+        endpoints.forEach { nodeId ->
+            if (current.nodes.none { it.id == nodeId }) return@forEach
+            val candidate = mergeCandidate(current, nodeId) ?: return@forEach
+            val keptLengthMm = edgeLengthMm(current, candidate.keptEdgeId)
+            val merged = mergeEdgesAtNode(current, nodeId)
+            if (merged !== current) {
+                merges += PlanEdgeMergeEvent(
+                    keptEdgeId = candidate.keptEdgeId,
+                    removedEdgeId = candidate.removedEdgeId,
+                    keptLengthMm = keptLengthMm,
+                )
+                current = merged
+            }
+        }
+        return PlanEditResult(current, merges = merges)
+    }
+
+    private fun removeEdgeOnly(
+        document: PlanDocument,
+        edgeId: String,
+        newId: () -> String,
+    ): PlanDocument {
         val contours = mutableListOf<PlanContour>()
         document.contours.forEach { contour ->
             val remaining = contour.edges.filterNot { it.id == edgeId }
@@ -278,23 +439,55 @@ object PlanEditing {
         edgeId: String,
         at: PlanPoint,
         newId: () -> String,
-    ): PlanDocument {
-        val split = edgeSplit(document, edgeId, at) ?: return document
+    ): PlanDocument = splitEdgeDetailed(document, edgeId, at, newId).document
+
+    /** [splitEdge] plus the split event, for a caller that stores data on edges. */
+    fun splitEdgeDetailed(
+        document: PlanDocument,
+        edgeId: String,
+        at: PlanPoint,
+        newId: () -> String,
+    ): PlanEditResult {
+        val split = splitEdgeAt(document, edgeId, at, existingNodeId = null, newId = newId)
+            ?: return PlanEditResult(document)
+        return PlanEditResult(split.document, splits = listOf(split.event))
+    }
+
+    /**
+     * Replaces [edgeId] with two edges meeting at a new or already moved node.
+     *
+     * [existingNodeId] is used when a dragged node lands on the wall: the node becomes the split
+     * point, so no second vertex is created on top of it. The point is assumed to be on the wall;
+     * callers get it from [PlanGeometry.snapToEdge].
+     */
+    private fun splitEdgeAt(
+        document: PlanDocument,
+        edgeId: String,
+        at: PlanPoint,
+        existingNodeId: String?,
+        newId: () -> String,
+    ): SplitOutcome? {
+        val split = edgeSplit(document, edgeId, at) ?: return null
         val edge = split.edge
         val nodesById = document.nodes.associateBy { it.id }
-        val start = nodesById[edge.startNodeId] ?: return document
-        val end = nodesById[edge.endNodeId] ?: return document
+        val start = nodesById[edge.startNodeId] ?: return null
+        val end = nodesById[edge.endNodeId] ?: return null
+        val firstLength = hypot(split.point.x - start.x, split.point.y - start.y)
         val (firstDimension, secondDimension) = splitDimension(
             dimension = edge.dimension,
-            firstLength = hypot(split.point.x - start.x, split.point.y - start.y),
+            firstLength = firstLength,
             totalLength = hypot(end.x - start.x, end.y - start.y),
         )
 
-        val node = PlanNode(id = newId(), x = split.point.x, y = split.point.y)
-        val first = edge.copy(endNodeId = node.id, dimension = firstDimension)
+        val nodeId = existingNodeId ?: newId()
+        val node = existingNodeId?.let { nodesById[it] } ?: run {
+            if (existingNodeId != null) return null
+            PlanNode(id = nodeId, x = split.point.x, y = split.point.y)
+        }
+        val first = edge.copy(endNodeId = nodeId, dimension = firstDimension)
         val second = PlanEdge(
             id = newId(),
-            startNodeId = node.id,
+            startNodeId = nodeId,
             endNodeId = edge.endNodeId,
             dimension = secondDimension,
         )
@@ -316,13 +509,24 @@ object PlanEditing {
                 )
             }
         }
-        if (!replaced) return document
+        if (!replaced) return null
 
-        return PlanScale.normalize(
+        val updated = PlanScale.normalize(
             document.copy(
-                nodes = document.nodes + node,
+                nodes = if (existingNodeId == null) document.nodes + node else document.nodes,
                 contours = contours,
                 calculations = document.calculations.withSplitEdge(edgeId, second.id),
+            ),
+        )
+        return SplitOutcome(
+            document = updated,
+            event = PlanEdgeSplitEvent(
+                edgeId = edgeId,
+                secondEdgeId = second.id,
+                nodeId = nodeId,
+                firstLengthMm = document.mmPerUnit
+                    ?.takeIf { it > 0.0 && it.isFinite() }
+                    ?.let { firstLength * it },
             ),
         )
     }
@@ -352,6 +556,124 @@ object PlanEditing {
         if (firstValue.signum() <= 0 || secondValue.signum() <= 0) return null to null
         return dimension.copy(valueMm = Length.canonical(firstValue)) to
             dimension.copy(valueMm = Length.canonical(secondValue))
+    }
+
+    private data class SplitOutcome(
+        val document: PlanDocument,
+        val event: PlanEdgeSplitEvent,
+    )
+
+    private data class StartResolution(
+        val document: PlanDocument,
+        val node: PlanNode,
+        val split: PlanEdgeSplitEvent?,
+    )
+
+    private data class EndpointResolution(
+        val document: PlanDocument,
+        val node: PlanNode,
+    )
+
+    private data class EndpointCandidate(
+        val node: PlanNode?,
+        val edgeId: String?,
+        val point: PlanPoint,
+    )
+
+    /** Start of a drawn segment: a node, then a wall, then the grid, exactly like the preview. */
+    private fun resolveStart(
+        document: PlanDocument,
+        raw: PlanPoint,
+        magnetRadius: Double,
+        newId: () -> String,
+    ): StartResolution {
+        val magnet = PlanGeometry.nearestNode(document.nodes, raw, magnetRadius)
+        if (magnet != null) return StartResolution(document, magnet, null)
+
+        val edge = PlanGeometry.snapToEdge(document.nodes, document.contours, raw, magnetRadius)
+        if (edge != null) {
+            edge.endpointNode?.let { return StartResolution(document, it, null) }
+            val split = splitEdgeAt(document, edge.edge.id, edge.point, null, newId)
+            if (split != null) {
+                return StartResolution(
+                    document = split.document,
+                    node = split.document.nodes.first { it.id == split.event.nodeId },
+                    split = split.event,
+                )
+            }
+        }
+
+        val point = PlanGeometry.snapToGrid(raw)
+        return StartResolution(document, PlanNode(id = newId(), x = point.x, y = point.y), null)
+    }
+
+    /** End of a drawn segment: the start point is already resolved, so [raw] is only the finger. */
+    private fun endCandidate(
+        document: PlanDocument,
+        startPoint: PlanPoint,
+        raw: PlanPoint,
+        magnetRadius: Double,
+    ): EndpointCandidate? {
+        val magnet = PlanGeometry.nearestNode(document.nodes, raw, magnetRadius)
+        if (magnet != null) {
+            val point = PlanPoint(magnet.x, magnet.y)
+            if (distance(startPoint, point) < PlanGeometry.MIN_SEGMENT) return null
+            return EndpointCandidate(node = magnet, edgeId = null, point = point)
+        }
+
+        val edge = PlanGeometry.snapToEdge(document.nodes, document.contours, raw, magnetRadius)
+        if (edge != null) {
+            if (distance(startPoint, edge.point) < PlanGeometry.MIN_SEGMENT) return null
+            return EndpointCandidate(
+                node = edge.endpointNode,
+                edgeId = if (edge.endpointNode == null) edge.edge.id else null,
+                point = edge.point,
+            )
+        }
+
+        val snap = PlanGeometry.snapSegment(document.nodes, startPoint, raw, magnetRadius)
+            ?: return null
+        return EndpointCandidate(node = snap.node, edgeId = null, point = snap.point)
+    }
+
+    /**
+     * Whether the segment from [start] to [end] would overlap an existing wall.
+     *
+     * An overlapping segment would duplicate the wall and count its area twice; two endpoints that
+     * both landed on the same wall are the most common way to produce it, but starting inside a wall
+     * and ending beyond its end overlaps it too (ADR 0044). Touching a wall at one point is allowed:
+     * that is an ordinary T junction.
+     */
+    private fun PlanDocument.segmentOverlapsWall(start: PlanPoint, end: PlanPoint): Boolean {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val lengthSquared = dx * dx + dy * dy
+        if (lengthSquared < PlanGeometry.MIN_SEGMENT * PlanGeometry.MIN_SEGMENT) return false
+        val nodesById = nodes.associateBy { it.id }
+        val length = hypot(dx, dy)
+        val tolerance = EDGE_ATTACH_EPSILON * length
+        return edges.any { edge ->
+            val first = nodesById[edge.startNodeId] ?: return@any false
+            val second = nodesById[edge.endNodeId] ?: return@any false
+            val firstCross = dx * (first.y - start.y) - dy * (first.x - start.x)
+            val secondCross = dx * (second.y - start.y) - dy * (second.x - start.x)
+            if (abs(firstCross) > tolerance || abs(secondCross) > tolerance) return@any false
+
+            val firstOffset = ((first.x - start.x) * dx + (first.y - start.y) * dy) / lengthSquared
+            val secondOffset = ((second.x - start.x) * dx + (second.y - start.y) * dy) / lengthSquared
+            val overlapStart = maxOf(0.0, minOf(firstOffset, secondOffset))
+            val overlapEnd = minOf(1.0, maxOf(firstOffset, secondOffset))
+            overlapEnd - overlapStart > EDGE_ATTACH_EPSILON
+        }
+    }
+
+    private fun edgeLengthMm(document: PlanDocument, edgeId: String): Double? {
+        val scale = document.mmPerUnit?.takeIf { it > 0.0 && it.isFinite() } ?: return null
+        val edge = document.edges.firstOrNull { it.id == edgeId } ?: return null
+        val nodesById = document.nodes.associateBy { it.id }
+        val start = nodesById[edge.startNodeId] ?: return null
+        val end = nodesById[edge.endNodeId] ?: return null
+        return hypot(end.x - start.x, end.y - start.y) * scale
     }
 
     /** The two edges [mergeEdgesAtNode] joins and the identifier the merged edge keeps. */

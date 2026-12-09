@@ -69,13 +69,14 @@ internal fun rememberPlan3dPalette(): Plan3dPalette {
 internal class Plan3dRasterizer {
     private var pixels = IntArray(0)
     private var depth = FloatArray(0)
+    private var coverage = BooleanArray(0)
     private var bitmap: Bitmap? = null
     private var bufferWidth = 0
     private var bufferHeight = 0
 
     fun image(faces: List<Plan3dRasterFace>, width: Int, height: Int): ImageBitmap {
         ensureBuffers(width, height)
-        Plan3dRaster.rasterize(faces, width, height, pixels, depth)
+        Plan3dRaster.rasterize(faces, width, height, pixels, depth, coverage)
         val target = requireNotNull(bitmap)
         target.setPixels(pixels, 0, width, 0, 0, width, height)
         return target.asImageBitmap()
@@ -88,6 +89,7 @@ internal class Plan3dRasterizer {
         val size = width * height
         pixels = IntArray(size)
         depth = FloatArray(size)
+        coverage = BooleanArray(size)
         bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     }
 }
@@ -228,7 +230,9 @@ internal fun DrawScope.drawPlan3dFaces(
         val base = when (face.kind) {
             Plan3dFaceKind.WALL -> if (selected) palette.wallSelected else palette.wall
             Plan3dFaceKind.BOTTOM -> palette.bottom
-            Plan3dFaceKind.TOP -> palette.top
+            // Almost transparent so the walls stay visible through the ceiling and a selected wall
+            // is not hidden by it; the tap already ignores the ceiling (ADR 0041).
+            Plan3dFaceKind.TOP -> palette.top.copy(alpha = CEILING_FILL_ALPHA)
         }
         val shade = when (face.kind) {
             Plan3dFaceKind.WALL -> {
@@ -289,6 +293,12 @@ internal fun DrawScope.drawPlan3dFaces(
 }
 
 private const val OFFSET_ARROW_FRACTION = 0.35f
+
+/**
+ * Alpha of the ceiling fill. It is deliberately low: the model is meant to be read from above, and
+ * an opaque ceiling would hide both the interior and the selected wall behind it.
+ */
+private const val CEILING_FILL_ALPHA = 0.16f
 
 /** Small preview of a 3D plan for a list row; falls back to an empty frame without a model. */
 @Composable

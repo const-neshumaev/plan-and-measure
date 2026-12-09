@@ -389,6 +389,102 @@ class PlanGeometryTest {
     }
 
     @Test
+    fun startSnapsToEdgeInsideItsEnds() {
+        val nodes = listOf(PlanNode("a", 2.0, 2.0), PlanNode("b", 10.0, 2.0))
+        val contours = listOf(PlanContour("c", listOf(PlanEdge("e", "a", "b"))))
+
+        val start = PlanGeometry.snapStart(
+            nodes = nodes,
+            raw = PlanPoint(6.2, 2.3),
+            magnetRadius = 0.5,
+            contours = contours,
+        )
+
+        assertEquals(PlanPoint(6.2, 2.0), start)
+    }
+
+    @Test
+    fun segmentEndsOnEdgeInsteadOfTheGrid() {
+        val nodes = listOf(PlanNode("a", 2.0, 2.0), PlanNode("b", 10.0, 2.0))
+        val contours = listOf(PlanContour("c", listOf(PlanEdge("e", "a", "b"))))
+
+        val snap = PlanGeometry.snapSegment(
+            nodes = nodes,
+            startPoint = PlanPoint(6.0, 8.0),
+            raw = PlanPoint(6.2, 2.3),
+            magnetRadius = 0.5,
+            contours = contours,
+        )
+
+        assertEquals(PlanPoint(6.2, 2.0), snap?.point)
+        assertNull(snap?.node)
+    }
+
+    @Test
+    fun edgeSnapNearAnEndPrefersTheExistingVertex() {
+        val nodes = listOf(PlanNode("a", 2.0, 2.0), PlanNode("b", 10.0, 2.0))
+        val contours = listOf(PlanContour("c", listOf(PlanEdge("e", "a", "b"))))
+
+        val snap = PlanGeometry.snapToEdge(
+            nodes = nodes,
+            contours = contours,
+            raw = PlanPoint(2.3, 2.2),
+            radius = 0.5,
+        )
+
+        assertEquals(PlanPoint(2.0, 2.0), snap?.point)
+        assertEquals("a", snap?.endpointNode?.id)
+    }
+
+    @Test
+    fun nodeDragSkipsItsOwnWall() {
+        val nodes = listOf(PlanNode("a", 2.0, 2.0), PlanNode("b", 10.0, 2.0))
+        val wall = PlanEdge("wall", "a", "b")
+        val contours = listOf(PlanContour("c1", listOf(wall)))
+        val node = nodes.first { it.id == "b" }
+
+        // The edge already ends at the dragged node, so it cannot be split there; the node stays on
+        // the grid instead of following the projection at 8.3.
+        assertEquals(
+            PlanPoint(8.0, 2.0),
+            PlanGeometry.snapNodeMove(
+                nodes = nodes,
+                edges = listOf(wall),
+                node = node,
+                raw = PlanPoint(8.3, 2.2),
+                magnetRadius = 0.5,
+                contours = contours,
+            ),
+        )
+    }
+
+    @Test
+    fun nodeDragAttachesToAnotherWall() {
+        val nodes = listOf(
+            PlanNode("a", 2.0, 2.0),
+            PlanNode("b", 10.0, 2.0),
+            PlanNode("c", 6.0, 6.0),
+            PlanNode("d", 6.0, 8.0),
+        )
+        val wall = PlanEdge("wall", "a", "b")
+        val own = PlanEdge("own", "c", "d")
+        val contours = listOf(PlanContour("c1", listOf(wall, own)))
+        val node = nodes.first { it.id == "c" }
+
+        assertEquals(
+            PlanPoint(6.3, 2.0),
+            PlanGeometry.snapNodeMove(
+                nodes = nodes,
+                edges = listOf(wall, own),
+                node = node,
+                raw = PlanPoint(6.3, 2.2),
+                magnetRadius = 0.5,
+                contours = contours,
+            ),
+        )
+    }
+
+    @Test
     fun startSnapsToNodeUnderFinger() {
         val node = PlanNode("n", 3.0, 4.0)
         assertEquals(

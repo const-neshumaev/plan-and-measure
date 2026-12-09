@@ -362,6 +362,7 @@ fun PlanCanvas(
                     nodes = plan.nodes,
                     raw = transform.toWorld(down.position),
                     magnetRadius = magnetRadius,
+                    contours = plan.contours,
                 )
                 gestureStart = start
                 previewEnd = start
@@ -393,6 +394,7 @@ fun PlanCanvas(
                                 startPoint = start,
                                 raw = transform.toWorld(change.position),
                                 magnetRadius = magnetRadius,
+                                contours = plan.contours,
                             )?.point
                         }
                     }
@@ -539,6 +541,7 @@ fun PlanCanvas(
                                 node = grabbedNode,
                                 raw = worldPoint,
                                 magnetRadius = magnetRadius,
+                                contours = plan.contours,
                             )
                             draggedNode = nodeDrop?.let { NodeDrag(grabbedNode.id, it) }
                         } else if (edgeGrabbed && candidate != null) {
