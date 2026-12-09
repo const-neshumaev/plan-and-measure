@@ -63,7 +63,6 @@ import com.planmeasure.plan3d.Plan3dMeasurements
 import com.planmeasure.plan3d.Plan3dProjection
 import com.planmeasure.plan3d.Plan3dViewport
 import com.planmeasure.plan3d.Plan3dViewModel
-import com.planmeasure.plans.PlanEditing
 import com.planmeasure.plans.PlanPoint
 import com.planmeasure.plans.PlanRectify
 import com.planmeasure.plans.PlanScale
@@ -139,7 +138,6 @@ fun Plan3dEditorScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var rectifyProblem by remember { mutableStateOf<RectifyProblem?>(null) }
     var pendingRemoveEdge by remember { mutableStateOf<String?>(null) }
-    var pendingSplit by remember { mutableStateOf<PendingBaseSplit?>(null) }
 
     // Base editor state.
     var baseTool by rememberSaveable(plan.id) { mutableStateOf(PlanTool.Draw) }
@@ -199,18 +197,6 @@ fun Plan3dEditorScreen(
                 baseSelectedEdgeId = id
                 baseCardOpen = true
             }
-        }
-    }
-
-    val splitBaseEdge: (String, PlanPoint) -> Unit = { id, at ->
-        val dimension = plan.base.edges.firstOrNull { it.id == id }?.dimension
-        if (viewModel.openingsOnEdge(id) > 0) {
-            // The ViewModel reports the refusal; the wall must not be split silently.
-            viewModel.splitBaseEdge(id, at)
-        } else if (dimension != null && PlanEditing.canSplitEdge(plan.base, id, at)) {
-            pendingSplit = PendingBaseSplit(id, at, dimension.valueMm)
-        } else {
-            viewModel.splitBaseEdge(id, at)
         }
     }
 
@@ -618,7 +604,8 @@ fun Plan3dEditorScreen(
                         onMoveNode = viewModel::moveBaseNode,
                         onMoveEdge = viewModel::moveBaseEdge,
                         onSelectEdge = selectBaseEdge,
-                        onSplitEdge = splitBaseEdge,
+                        onSplitEdge = viewModel::splitBaseEdge,
+                        onLongPressNode = viewModel::mergeBaseEdges,
                         onViewportChange = { baseViewport = it },
                     )
                     if (
@@ -856,30 +843,6 @@ fun Plan3dEditorScreen(
         )
     }
 
-    pendingSplit?.let { split ->
-        val dimension = "${Length.format(split.dimensionMm, plan.unit)} $unitLabel"
-        AlertDialog(
-            onDismissRequest = { pendingSplit = null },
-            title = { Text(stringResource(R.string.plan_split_title)) },
-            text = { Text(stringResource(R.string.plan_split_text, dimension)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingSplit = null
-                        viewModel.splitBaseEdge(split.edgeId, split.at)
-                    },
-                ) {
-                    Text(stringResource(R.string.plan_split_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingSplit = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-
     rectifyProblem?.let { problem ->
         AlertDialog(
             onDismissRequest = { rectifyProblem = null },
@@ -1101,6 +1064,7 @@ private fun PlanCanvasForBase(
     onMoveEdge: (String, PlanPoint, PlanPoint) -> Unit,
     onSelectEdge: (String?) -> Unit,
     onSplitEdge: (String, PlanPoint) -> Unit,
+    onLongPressNode: (String) -> Unit,
     onViewportChange: (PlanViewport) -> Unit,
 ) {
     com.planmeasure.ui.plans.PlanCanvas(
@@ -1111,6 +1075,7 @@ private fun PlanCanvasForBase(
         onMoveEdge = onMoveEdge,
         onSelectEdge = onSelectEdge,
         onSplitEdge = onSplitEdge,
+        onLongPressNode = onLongPressNode,
         selectedEdgeId = selectedEdgeId,
         showGrid = showGrid,
         viewport = viewport,
@@ -1199,9 +1164,3 @@ private fun ModeRow(
         }
     }
 }
-
-private data class PendingBaseSplit(
-    val edgeId: String,
-    val at: PlanPoint,
-    val dimensionMm: String,
-)

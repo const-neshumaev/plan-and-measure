@@ -141,7 +141,7 @@
     <string name="plan_tool_draw">Draw</string>
     <string name="plan_tool_edit">Edit</string>
     <string name="plan_tool_dimension">Dimensions</string>
-    <string name="plan_edit_hint">Drag a node to reshape the plan. Tap a line to select it, hold it to move. Tap the selected line again to add a point.\nTwo fingers zoom and move the sheet.</string>
+    <string name="plan_edit_hint">Drag a node to reshape the plan. Tap a line to select it, hold it to move. Tap the selected line again to add a point. Hold a node that joins two straight lines to merge them.\nTwo fingers zoom and move the sheet.</string>
     <string name="plan_dimension_hint">Tap a line to attach a dimension.\nTwo fingers zoom and move the sheet.</string>
     <string name="plan_dimension_title">Line dimension</string>
     <string name="plan_dimension_value">Length</string>
@@ -162,9 +162,7 @@
     <string name="plan_fit_prompt_text">The lines are not all horizontal or vertical. Align them to the axes first, then fit to the dimensions?</string>
     <string name="plan_fit_prompt_align">Align and fit</string>
     <string name="plan_fit_prompt_only">Fit only</string>
-    <string name="plan_split_title">Add point</string>
-    <string name="plan_split_text">The line has a dimension %1$s. Adding a point splits the line and removes the dimension; Undo restores both.</string>
-    <string name="plan_split_confirm">Add point</string>
+    <string name="plan_merge_refused">Cannot merge: a node must join exactly two lines that form one straight line.</string>
     <string name="plan_clear">Clear drawing</string>
     <string name="plan_clear_title">Clear drawing?</string>
     <string name="plan_clear_text">All lines in “%1$s” will be removed.</string>
@@ -599,6 +597,9 @@
     <string name="plan3d_error_save">Could not save the 3D plan</string>
     <string name="plan3d_error_delete">Could not delete the 3D plan</string>
     <string name="plan3d_error_split_opening">A wall with openings cannot be split</string>
+    <string name="plan3d_error_merge_refused">These walls cannot be merged: they are not one straight line</string>
+    <string name="plan3d_error_merge_opening">A wall with openings cannot be merged</string>
+    <string name="plan3d_error_merge_scale">Cannot merge: the raised model would lose its scale; keep at least one dimension</string>
     <string name="plan3d_delete_title">Delete 3D plan?</string>
     <string name="plan3d_delete_text">%1$s will be deleted.</string>
     <string name="plan3d_rename_title">Rename 3D plan</string>

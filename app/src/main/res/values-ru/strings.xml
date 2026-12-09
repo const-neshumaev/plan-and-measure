@@ -147,7 +147,7 @@
     <string name="plan_tool_draw">Рисование</string>
     <string name="plan_tool_edit">Правка</string>
     <string name="plan_tool_dimension">Размеры</string>
-    <string name="plan_edit_hint">Перетащите узел, чтобы изменить форму. Коснитесь линии, чтобы выделить её, удерживайте — чтобы сдвинуть. Повторное касание выделенной линии добавит точку.\nДва пальца — зум и перемещение листа.</string>
+    <string name="plan_edit_hint">Перетащите узел, чтобы изменить форму. Коснитесь линии, чтобы выделить её, удерживайте — чтобы сдвинуть. Повторное касание выделенной линии добавит точку. Удерживайте узел, соединяющий две прямые линии, чтобы объединить их.\nДва пальца — зум и перемещение листа.</string>
     <string name="plan_dimension_hint">Коснитесь линии, чтобы задать размер.\nДва пальца — зум и перемещение листа.</string>
     <string name="plan_dimension_title">Размер линии</string>
     <string name="plan_dimension_value">Длина</string>
@@ -168,9 +168,7 @@
     <string name="plan_fit_prompt_text">Линии чертежа не все горизонтальные и вертикальные. Выпрямить их по осям, а затем подогнать под размеры?</string>
     <string name="plan_fit_prompt_align">Выпрямить и подогнать</string>
     <string name="plan_fit_prompt_only">Только подогнать</string>
-    <string name="plan_split_title">Добавить точку</string>
-    <string name="plan_split_text">На линии задан размер %1$s. После добавления точки линия разделится, а размер удалится; «Отменить» вернёт и линию, и размер.</string>
-    <string name="plan_split_confirm">Добавить точку</string>
+    <string name="plan_merge_refused">Нельзя объединить: узел должен соединять ровно две линии, образующие одну прямую.</string>
     <string name="plan_clear">Очистить чертёж</string>
     <string name="plan_clear_title">Очистить чертёж?</string>
     <string name="plan_clear_text">Все линии плана «%1$s» будут удалены.</string>
@@ -631,6 +629,9 @@
     <string name="plan3d_error_save">Не удалось сохранить 3D план</string>
     <string name="plan3d_error_delete">Не удалось удалить 3D план</string>
     <string name="plan3d_error_split_opening">Стену с проёмами нельзя делить</string>
+    <string name="plan3d_error_merge_refused">Эти стены нельзя объединить: они не образуют одну прямую</string>
+    <string name="plan3d_error_merge_opening">Стену с проёмами нельзя объединить</string>
+    <string name="plan3d_error_merge_scale">Нельзя объединить: поднятая модель потеряет масштаб; оставьте хотя бы один размер</string>
     <string name="plan3d_delete_title">Удалить 3D план?</string>
     <string name="plan3d_delete_text">3D план «%1$s» будет удалён.</string>
     <string name="plan3d_rename_title">Переименовать 3D план</string>

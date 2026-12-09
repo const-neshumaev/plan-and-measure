@@ -116,6 +116,8 @@ enum class PlanTool { Draw, Edit, Dimensions }
  * - empty space, where a tap only clears the selection.
  *
  * A tap on an edge selects it; a second tap on the already selected edge inserts a point there.
+ * Holding a node still and lifting the finger asks to join the two edges that meet at it when they
+ * form a straight line; a second finger cancels that request together with the grab.
  *
  * In [PlanTool.Dimensions] a tap only selects a wall, because the same tap opens the dimension
  * card; nothing is dragged, and two fingers still move the view.
@@ -141,6 +143,7 @@ fun PlanCanvas(
     onMoveEdge: (edgeId: String, from: PlanPoint, to: PlanPoint) -> Unit,
     onSelectEdge: (edgeId: String?) -> Unit,
     onSplitEdge: (edgeId: String, at: PlanPoint) -> Unit,
+    onLongPressNode: (nodeId: String) -> Unit,
     modifier: Modifier = Modifier,
     selectedEdgeId: String? = null,
     calculationMode: PlanCalculationKind? = null,
@@ -461,6 +464,7 @@ fun PlanCanvas(
                 var dragging = false
                 var finished = false
                 var edgeGrabbed = false
+                var nodeLongPressed = false
                 var nodeDrop: PlanPoint? = null
                 var nodeWorld: PlanPoint? = null
                 var edgeTarget: PlanPoint? = null
@@ -474,7 +478,7 @@ fun PlanCanvas(
                 }
 
                 try {
-                    var waitingForLongPress = candidate != null
+                    var waitingForLongPress = candidate != null || grabbedNode != null
                     val longPressDeadline = down.uptimeMillis + LONG_PRESS_GRAB_MILLIS
                     var lastEventTime = down.uptimeMillis
                     while (true) {
@@ -486,14 +490,19 @@ fun PlanCanvas(
                             awaitPointerEvent()
                         }
                         if (event == null) {
-                            // The finger stayed down and still for the whole timeout: the edge is
-                            // taken for moving. The selection is set here so the line is already
-                            // highlighted while the user drags it.
+                            // The finger stayed down and still for the whole timeout. A node waits
+                            // for the finger to lift, because joining two walls is a deliberate
+                            // action and a second finger still has to be able to cancel it; an
+                            // edge is taken for moving right away.
                             waitingForLongPress = false
-                            edgeGrabbed = true
-                            candidate?.let {
-                                rippleAnchor = GrabRipple.Edge(it.edge.id, it.grabPoint)
-                                onSelectEdge(it.edge.id)
+                            if (grabbedNode != null) {
+                                nodeLongPressed = true
+                            } else {
+                                edgeGrabbed = true
+                                candidate?.let {
+                                    rippleAnchor = GrabRipple.Edge(it.edge.id, it.grabPoint)
+                                    onSelectEdge(it.edge.id)
+                                }
                             }
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             continue
@@ -518,6 +527,9 @@ fun PlanCanvas(
                         if (!dragging && moved > viewConfiguration.touchSlop) dragging = true
                         if (!dragging) continue
                         change.consume()
+                        // Movement after the hold means the user is dragging the node, not merging:
+                        // the merge happens only when the finger lifts without moving.
+                        if (nodeLongPressed) nodeLongPressed = false
                         val worldPoint = transform.toWorld(change.position)
                         if (grabbedNode != null) {
                             nodeWorld = worldPoint
@@ -567,6 +579,8 @@ fun PlanCanvas(
                     magnifier.touch = null
                     if (finished) {
                         when {
+                            nodeLongPressed && grabbedNode != null ->
+                                onLongPressNode(grabbedNode.id)
                             grabbedNode != null && nodeDrop != null && nodeWorld != null ->
                                 onMoveNode(grabbedNode.id, nodeWorld, magnetRadius)
                             // The first tap selects the edge under it, a tap on the already
