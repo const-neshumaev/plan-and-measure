@@ -382,6 +382,10 @@
 
     <string name="export_calculations">Расчёты</string>
     <string name="export_openings">Проёмы</string>
+    <string name="export_walls_area">Площадь стен</string>
+    <string name="export_gross_area">Общая площадь</string>
+    <string name="export_net_area">За вычетом проёмов</string>
+    <string name="export_wall_title">Стена %1$d</string>
     <string name="export_wall">Стена</string>
     <string name="export_width">Ширина</string>
     <string name="export_height">Высота</string>

@@ -360,6 +360,10 @@
 
     <string name="export_calculations">Calculations</string>
     <string name="export_openings">Openings</string>
+    <string name="export_walls_area">Wall area</string>
+    <string name="export_gross_area">Total area</string>
+    <string name="export_net_area">Net of openings</string>
+    <string name="export_wall_title">Wall %1$d</string>
     <string name="export_wall">Wall</string>
     <string name="export_width">Width</string>
     <string name="export_height">Height</string>

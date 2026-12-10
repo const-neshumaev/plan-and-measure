@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.planmeasure.R
 import com.planmeasure.units.LengthUnit
 import com.planmeasure.plans.PlanDocument
@@ -288,6 +289,9 @@ internal fun PlanDimensionCardOverlay(
         autoFocus = autoFocus,
         placeholder = placeholder,
         modifier = Modifier
+            // The card is a sibling of the floating hints and is drawn before them in the screens
+            // that host it; the input must stay above every hint and the canvas.
+            .zIndex(1f)
             .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
             .onSizeChanged { cardSize = it },
     )
