@@ -7,23 +7,22 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import com.planmeasure.logging.Hex
-import com.planmeasure.logging.LogKind
-import com.planmeasure.logging.PacketLog
+import java.util.UUID
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import java.util.UUID
 
 class BleException(message: String) : Exception(message)
 
 /**
  * Continuous BLE scan without filters: the goal is to see every peripheral around,
  * including the rangefinder before we know its advertised name.
+ *
+ * Scanning happens outside a research experiment and is never logged: a report must not
+ * contain neighbouring devices or their addresses (ADR 0052).
  */
-class BleScanner(
-    context: Context,
-    private val log: PacketLog,
-) {
+class BleScanner(context: Context) {
+
     private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
     val adapter get() = manager?.adapter
@@ -35,7 +34,6 @@ class BleScanner(
             null
         }
         if (scanner == null) {
-            log.add(LogKind.ERROR, "SCAN", "BLE scanner is not available")
             close(BleException("BLE scanner is not available"))
             return@callbackFlow
         }
@@ -45,7 +43,6 @@ class BleScanner(
                 val item = try {
                     result.toScanItem()
                 } catch (_: SecurityException) {
-                    log.add(LogKind.ERROR, "SCAN", "Missing BLUETOOTH_CONNECT permission")
                     null
                 }
                 if (item != null) trySend(item)
@@ -63,7 +60,6 @@ class BleScanner(
             }
 
             override fun onScanFailed(errorCode: Int) {
-                log.add(LogKind.ERROR, "SCAN", "Scan failed, errorCode=$errorCode")
                 close(BleException("Scan failed, errorCode=$errorCode"))
             }
         }
@@ -75,15 +71,12 @@ class BleScanner(
 
         try {
             scanner.startScan(null, settings, callback)
-            log.add(LogKind.SYSTEM, "SCAN", "Scan started (low latency, no filters)")
         } catch (e: SecurityException) {
-            log.add(LogKind.ERROR, "SCAN", "Missing BLUETOOTH_SCAN permission")
             close(e)
             return@callbackFlow
         }
 
         awaitClose {
-            log.add(LogKind.SYSTEM, "SCAN", "Scan stopped")
             try {
                 scanner.stopScan(callback)
             } catch (_: SecurityException) {

@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
 import com.planmeasure.logging.LogKind
+import com.planmeasure.logging.LogSanitizer
 import com.planmeasure.logging.PacketLog
 import com.planmeasure.protocol.DistanceFrame
 import com.planmeasure.protocol.FrameCodec
@@ -32,9 +33,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Design rules:
  * - Android allows only one outstanding GATT operation per connection, so every
  *   operation goes through [opMutex] and waits for its callback.
- * - Every request, response, notification and error is written to [PacketLog].
+ * - Every request, response, notification and error is written to [PacketLog] while a
+ *   research experiment is recording; outside an experiment the log is inert.
  * - The callback object is created per connection, which makes late callbacks from a
  *   previous connection easy to ignore.
+ * - Device addresses never reach the log: reports must not contain identifiers (ADR 0052).
  */
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 class BleGattClient(
@@ -60,7 +63,7 @@ class BleGattClient(
         closeCurrent()
 
         val name = BleUtils.safeName(device)
-        log.add(LogKind.SYSTEM, "CONNECT", "Connecting to ${name ?: "unknown"} [${device.address}]")
+        log.add(LogKind.SYSTEM, "CONNECT", "Connecting to ${name ?: "unknown"}")
 
         val deferred = CompletableDeferred<Boolean>()
         connectDeferred = deferred
@@ -85,7 +88,11 @@ class BleGattClient(
         val connected = try {
             withTimeoutOrNull(CONNECT_TIMEOUT_MS) { deferred.await() }
         } catch (e: Exception) {
-            log.add(LogKind.ERROR, "CONNECT", "Connection error: ${e.message}")
+            log.add(
+                LogKind.ERROR,
+                "CONNECT",
+                "Connection error: ${LogSanitizer.redact(e.message ?: "unknown")}",
+            )
             null
         } ?: false
 
@@ -102,7 +109,7 @@ class BleGattClient(
                 deviceAddress = device.address,
             )
         }
-        log.add(LogKind.GATT, "CONNECT", "Connected to ${device.address}")
+        log.add(LogKind.GATT, "CONNECT", "Connected to ${name ?: "target device"}")
         return true
     }
 
@@ -291,7 +298,11 @@ class BleGattClient(
             try {
                 withTimeoutOrNull(timeoutMs) { deferred.await() }
             } catch (e: Exception) {
-                log.add(LogKind.ERROR, "GATT", "$op failed: ${e.message}")
+                log.add(
+                    LogKind.ERROR,
+                    "GATT",
+                    "$op failed: ${LogSanitizer.redact(e.message ?: "unknown")}",
+                )
                 null
             }
         } finally {

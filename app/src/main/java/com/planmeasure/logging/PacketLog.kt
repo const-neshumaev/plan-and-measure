@@ -1,19 +1,15 @@
 package com.planmeasure.logging
 
 import android.os.SystemClock
-import java.io.File
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 enum class LogKind {
     SYSTEM,
-    SCAN,
     GATT,
     READ,
     WRITE,
@@ -40,33 +36,75 @@ data class LogEntry(
     val ascii: String? = null,
 )
 
+/** Immutable result of one finished research session. */
+data class ResearchLogSnapshot(
+    val entries: List<LogEntry>,
+    val droppedEntries: Int,
+    val startedAt: Long,
+    val endedAt: Long,
+)
+
 /**
- * In-memory append-only log of everything the app does over BLE.
+ * In-memory append-only log of the BLE exchange during one research experiment.
  *
- * Every packet, connection state change and manual marker goes here. Entries are
- * capped to [MAX_ENTRIES] so that long sessions do not exhaust memory; export the log
- * before starting a new experiment if you need more.
+ * The log is inert outside an explicit experiment: [add] returns immediately until
+ * [startSession] is called and stops again after [finishSession]. Nothing is written to
+ * disk here; the finished report is produced by the export layer (ADR 0052).
+ *
+ * Entries are capped by count and by approximate size. When the buffer overflows, the
+ * oldest records are dropped and [droppedEntries] makes the loss visible in the report.
  */
-class PacketLog(private val file: File? = null) {
+class PacketLog {
 
     private val lock = Any()
-    private val startRealtimeMs = SystemClock.elapsedRealtime()
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
     val entries: StateFlow<List<LogEntry>> = _entries.asStateFlow()
 
-    private var nextSeq = 1L
+    private val _droppedEntries = MutableStateFlow(0)
+    val droppedEntries: StateFlow<Int> = _droppedEntries.asStateFlow()
 
-    init {
-        // Each process start begins a fresh file so that adb pull always returns the
-        // current experiment instead of a mix of sessions.
-        val target = file
-        if (target != null) {
-            runCatching {
-                target.parentFile?.mkdirs()
-                target.writeText("")
-            }
+    private var recording = false
+    private var nextSeq = 1L
+    private var bufferBytes = 0L
+    private var sessionStartedAt = 0L
+    private var sessionStartRealtimeMs = 0L
+
+    val isRecording: Boolean
+        get() = synchronized(lock) { recording }
+
+    /** Starts a new session and discards the previous buffer. */
+    fun startSession(startedAt: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            _entries.value = emptyList()
+            _droppedEntries.value = 0
+            nextSeq = 1
+            bufferBytes = 0
+            recording = true
+            sessionStartedAt = startedAt
+            sessionStartRealtimeMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Stops recording and returns the retained records; the buffer stays readable. */
+    fun finishSession(): ResearchLogSnapshot = synchronized(lock) {
+        recording = false
+        ResearchLogSnapshot(
+            entries = _entries.value,
+            droppedEntries = _droppedEntries.value,
+            startedAt = sessionStartedAt,
+            endedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** Stops recording and forgets everything, e.g. when the user cancels an experiment. */
+    fun discardSession() {
+        synchronized(lock) {
+            recording = false
+            _entries.value = emptyList()
+            _droppedEntries.value = 0
+            bufferBytes = 0
         }
     }
 
@@ -77,47 +115,48 @@ class PacketLog(private val file: File? = null) {
         data: ByteArray? = null,
     ) {
         synchronized(lock) {
-            val nowMs = System.currentTimeMillis()
+            if (!recording) return
+
             val entry = LogEntry(
                 seq = nextSeq++,
-                clock = timeFormat.format(Date(nowMs)),
-                elapsedMs = SystemClock.elapsedRealtime() - startRealtimeMs,
+                clock = timeFormat.format(Date(System.currentTimeMillis())),
+                elapsedMs = SystemClock.elapsedRealtime() - sessionStartRealtimeMs,
                 kind = kind,
                 source = source,
-                message = message,
+                message = LogSanitizer.redact(message),
                 size = data?.size ?: 0,
                 hex = data?.let { Hex.encode(it) },
                 ascii = data?.let { Hex.encodeAscii(it) },
             )
-            _entries.update { current ->
-                if (current.size < MAX_ENTRIES) {
-                    current + entry
-                } else {
-                    current.subList(current.size - MAX_ENTRIES + 1, current.size) + entry
-                }
-            }
-            appendToFile(entry)
-        }
-    }
+            bufferBytes += entrySize(entry)
 
-    private fun appendToFile(entry: LogEntry) {
-        val target = file ?: return
-        try {
-            target.appendText(LogExporter.formatEntry(entry) + "\n")
-        } catch (_: IOException) {
-            // Best-effort sink: the in-memory log stays authoritative.
+            val updated = ArrayList<LogEntry>(_entries.value.size + 1)
+            updated.addAll(_entries.value)
+            updated.add(entry)
+
+            var dropped = _droppedEntries.value
+            while (updated.size > MAX_ENTRIES || bufferBytes > MAX_BYTES) {
+                val removed = updated.removeAt(0)
+                bufferBytes -= entrySize(removed)
+                dropped++
+            }
+
+            _entries.value = updated
+            _droppedEntries.value = dropped
         }
     }
 
     fun marker(text: String) = add(LogKind.MARKER, "MARKER", text)
 
-    fun clear() {
-        synchronized(lock) {
-            _entries.value = emptyList()
-        }
-    }
+    private fun entrySize(entry: LogEntry): Long =
+        entry.message.length.toLong() * 2 +
+            (entry.hex?.length ?: 0) +
+            (entry.ascii?.length ?: 0) +
+            ENTRY_OVERHEAD_BYTES
 
     private companion object {
-        const val MAX_ENTRIES = 5000
+        const val MAX_ENTRIES = 5_000
+        const val MAX_BYTES = 5L * 1024 * 1024
+        const val ENTRY_OVERHEAD_BYTES = 64L
     }
 }
