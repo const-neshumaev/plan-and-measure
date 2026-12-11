@@ -1,5 +1,6 @@
 package com.planmeasure.ui.lab
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -32,6 +41,9 @@ import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.ble.BleUuids
 import com.planmeasure.ble.ScanItem
+import com.planmeasure.research.ResearchMode
+import com.planmeasure.research.ResearchScenario
+import com.planmeasure.research.ResearchScenarios
 import com.planmeasure.ui.components.BleAvailabilityGate
 
 @Composable
@@ -41,12 +53,26 @@ fun ScanScreen(viewModel: LabViewModel) {
     val connectingAddress by viewModel.connectingAddress.collectAsState()
     val requestMtuOnConnect by viewModel.requestMtuOnConnect.collectAsState()
 
+    var modeName by rememberSaveable { mutableStateOf(ResearchMode.Scenario.name) }
+    val mode = ResearchMode.valueOf(modeName)
+    var scenarioId by rememberSaveable {
+        mutableStateOf(ResearchScenarios.all.first().id)
+    }
+    val scenario = ResearchScenarios.byId(scenarioId) ?: ResearchScenarios.all.first()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        ExperimentSettingsCard(
+            mode = mode,
+            onMode = { modeName = it.name },
+            scenario = scenario,
+            onScenario = { scenarioId = it },
+        )
+
         BleAvailabilityGate {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
@@ -103,7 +129,17 @@ fun ScanScreen(viewModel: LabViewModel) {
                         DeviceCard(
                             item = item,
                             connecting = connectingAddress == item.address,
-                            onConnect = { viewModel.connect(item) },
+                            onStart = {
+                                viewModel.startExperiment(
+                                    item = item,
+                                    mode = mode,
+                                    scenarioId = if (mode == ResearchMode.Scenario) {
+                                        scenario.id
+                                    } else {
+                                        null
+                                    },
+                                )
+                            },
                         )
                     }
                 }
@@ -113,10 +149,106 @@ fun ScanScreen(viewModel: LabViewModel) {
 }
 
 @Composable
+private fun ExperimentSettingsCard(
+    mode: ResearchMode,
+    onMode: (ResearchMode) -> Unit,
+    scenario: ResearchScenario,
+    onScenario: (String) -> Unit,
+) {
+    var scenarioMenu by remember { mutableStateOf(false) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.lab_mode),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            ModeRow(
+                label = stringResource(R.string.lab_mode_scenario),
+                details = stringResource(R.string.lab_mode_scenario_details),
+                selected = mode == ResearchMode.Scenario,
+                onClick = { onMode(ResearchMode.Scenario) },
+            )
+            ModeRow(
+                label = stringResource(R.string.lab_mode_free),
+                details = stringResource(R.string.lab_mode_free_details),
+                selected = mode == ResearchMode.Free,
+                onClick = { onMode(ResearchMode.Free) },
+            )
+
+            if (mode == ResearchMode.Scenario) {
+                Text(
+                    text = stringResource(R.string.lab_scenario),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Box {
+                    OutlinedButton(onClick = { scenarioMenu = true }) {
+                        Text(stringResource(scenario.titleRes))
+                    }
+                    DropdownMenu(
+                        expanded = scenarioMenu,
+                        onDismissRequest = { scenarioMenu = false },
+                    ) {
+                        ResearchScenarios.all.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(item.titleRes)) },
+                                onClick = {
+                                    onScenario(item.id)
+                                    scenarioMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(scenario.descriptionRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.lab_privacy_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeRow(
+    label: String,
+    details: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun DeviceCard(
     item: ScanItem,
     connecting: Boolean,
-    onConnect: () -> Unit,
+    onStart: () -> Unit,
 ) {
     val rssiText = stringResource(
         if (item.connectable) R.string.scan_rssi else R.string.scan_rssi_not_connectable,
@@ -147,8 +279,8 @@ private fun DeviceCard(
                 if (connecting) {
                     CircularProgressIndicator(Modifier.size(24.dp))
                 } else {
-                    Button(onClick = onConnect, enabled = item.connectable) {
-                        Text(stringResource(R.string.scan_connect))
+                    Button(onClick = onStart, enabled = item.connectable) {
+                        Text(stringResource(R.string.lab_start))
                     }
                 }
             }

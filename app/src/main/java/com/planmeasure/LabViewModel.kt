@@ -18,7 +18,19 @@ import com.planmeasure.ble.RememberedDevice
 import com.planmeasure.ble.ScanItem
 import com.planmeasure.logging.LogExporter
 import com.planmeasure.logging.LogKind
+import com.planmeasure.logging.LogSanitizer
 import com.planmeasure.logging.PacketLog
+import com.planmeasure.logging.ResearchLogSnapshot
+import com.planmeasure.logging.ResearchReportData
+import com.planmeasure.research.ObservationText
+import com.planmeasure.research.ResearchExperiment
+import com.planmeasure.research.ResearchMode
+import com.planmeasure.research.ResearchResult
+import com.planmeasure.research.ResearchScenarios
+import com.planmeasure.research.ResearchStepAnswer
+import com.planmeasure.research.ResearchStepKind
+import com.planmeasure.research.ResearchStepStatus
+import com.planmeasure.research.toReportLine
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,23 +51,21 @@ import kotlinx.coroutines.sync.withLock
 
 enum class LabScreen {
     Scan,
-    Device,
+    Experiment,
+    Result,
 }
 
 class LabViewModel(app: Application) : AndroidViewModel(app) {
 
     private val appContext: Application = app
 
-    private val logDirectory: File = app.getExternalFilesDir(null) ?: app.filesDir
-    private val logFile: File = File(logDirectory, "ble-log.txt")
-    private val gattFile: File = File(logDirectory, "gatt.txt")
-
-    private val packetLog = PacketLog(logFile)
-    private val scanner = BleScanner(app, packetLog)
+    private val packetLog = PacketLog()
+    private val scanner = BleScanner(app)
     private val client = BleGattClient(app, packetLog)
     private val lastDeviceStorage = LastDeviceStorage(app)
 
     val entries = packetLog.entries
+    val droppedEntries = packetLog.droppedEntries
     val gattState = client.state
 
     /** Decoded measurements from the rangefinder; the measurement screens decide what to save. */
@@ -63,6 +73,14 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _screen = MutableStateFlow(LabScreen.Scan)
     val screen = _screen.asStateFlow()
+
+    /** Open experiment, or `null` when the lab is only scanning. */
+    private val _experiment = MutableStateFlow<ResearchExperiment?>(null)
+    val experiment = _experiment.asStateFlow()
+
+    /** Finished report waiting to be saved or shared. */
+    private val _result = MutableStateFlow<ResearchResult?>(null)
+    val result = _result.asStateFlow()
 
     private val _devices = MutableStateFlow<List<ScanItem>>(emptyList())
     val devices = _devices.asStateFlow()
@@ -89,6 +107,11 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
 
     private var scanJob: Job? = null
     private var reconnectJob: Job? = null
+    private var experimentJob: Job? = null
+
+    /** Address of the device of the open experiment; kept out of the report. */
+    private var experimentAddress: String? = null
+    private var finishing = false
 
     /** Set by [disconnect]: a lost link is expected then and must not be restored. */
     private var explicitDisconnect = false
@@ -99,16 +122,27 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     private val sessionMutex = Mutex()
 
     init {
-        packetLog.add(LogKind.SYSTEM, "APP", "Session started; log file: ${logFile.absolutePath}")
-        viewModelScope.launch {
-            client.state.collect { state ->
-                if (state.services.isNotEmpty()) {
-                    runCatching { gattFile.writeText(buildGattDump(state)) }
-                }
-            }
-        }
+        deleteLegacyLogs()
         observeConnection()
         restoreLastDevice()
+    }
+
+    /**
+     * Removes the always-on log files written by releases before ADR 0052.
+     *
+     * Those files could contain MAC addresses of nearby devices and had no size limit, so
+     * leaving them on the device after an update would defeat the new privacy rule.
+     */
+    private fun deleteLegacyLogs() {
+        val directories = listOfNotNull(
+            appContext.getExternalFilesDir(null),
+            appContext.filesDir,
+        ).distinct()
+        for (directory in directories) {
+            for (name in LEGACY_LOG_FILES) {
+                runCatching { File(directory, name).delete() }
+            }
+        }
     }
 
     val adapter: BluetoothAdapter? get() = scanner.adapter
@@ -143,18 +177,14 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         packetLog.add(
             LogKind.SYSTEM,
             "CONNECT",
-            if (device != null) {
-                "Connection lost, restoring [${device.address}]"
-            } else {
-                "Connection lost"
-            },
+            if (device != null) "Connection lost, restoring" else "Connection lost",
         )
         if (device != null) startReconnect(device)
     }
 
     private fun restoreLastDevice() {
         val device = _lastDevice.value ?: return
-        packetLog.add(LogKind.SYSTEM, "CONNECT", "Restoring last device [${device.address}]")
+        packetLog.add(LogKind.SYSTEM, "CONNECT", "Restoring last device")
         startReconnect(device, firstDelayMs = 0L)
     }
 
@@ -195,7 +225,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 packetLog.add(
                     LogKind.SYSTEM,
                     "CONNECT",
-                    "Reconnect attempt $attempt to [${device.address}]",
+                    "Reconnect attempt $attempt",
                 )
                 val restored = openSession(
                     address = device.address,
@@ -207,7 +237,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     packetLog.add(
                         LogKind.GATT,
                         "CONNECT",
-                        "Connection restored [${device.address}]",
+                        "Connection restored",
                     )
                     _reconnecting.value = false
                     return@launch
@@ -239,21 +269,12 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 scanner.scan()
-                    .catch { error ->
-                        packetLog.add(LogKind.ERROR, "SCAN", error.message ?: "Scan failed")
+                    .catch { _ ->
                         _scanning.value = false
                     }
                     .collect { item ->
-                        val known = pending.containsKey(item.address) ||
-                            _devices.value.any { it.address == item.address }
-                        if (!known) {
-                            packetLog.add(
-                                LogKind.SCAN,
-                                "ADV",
-                                "New device: ${item.name ?: "unnamed"} [${item.address}], rssi=${item.rssi}",
-                                item.raw,
-                            )
-                        }
+                        // Scanning happens before an experiment starts, so nearby devices
+                        // never reach the report (ADR 0052).
                         pending[item.address] = item
                     }
             } finally {
@@ -300,13 +321,12 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _connectingAddress.value = item.address
             try {
-                val connected = openSession(
+                openSession(
                     address = item.address,
                     name = item.name,
                     requestMtu = _requestMtuOnConnect.value,
                     notifyErrors = true,
                 )
-                if (connected) _screen.value = LabScreen.Device
             } finally {
                 _connectingAddress.value = null
             }
@@ -331,9 +351,11 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 adapter?.getRemoteDevice(address)
             } catch (_: IllegalArgumentException) {
                 null
+            } catch (_: SecurityException) {
+                null
             }
             if (device == null) {
-                packetLog.add(LogKind.ERROR, "CONNECT", "Invalid device address $address")
+                packetLog.add(LogKind.ERROR, "CONNECT", "Invalid device address")
                 if (notifyErrors) _snackbar.tryEmit(tr(R.string.error_invalid_address))
                 return@withLock false
             }
@@ -367,6 +389,198 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         cancelReconnect()
         client.disconnect()
         _screen.value = LabScreen.Scan
+    }
+
+    /**
+     * Starts an explicit research experiment with a fresh connection.
+     *
+     * The previous link is closed before recording starts, so the report contains the whole
+     * handshake of this device and nothing from the normal measurement session (ADR 0052).
+     */
+    fun startExperiment(item: ScanItem, mode: ResearchMode, scenarioId: String?) {
+        if (_experiment.value != null) return
+        val scenario = if (mode == ResearchMode.Scenario) {
+            ResearchScenarios.byId(scenarioId) ?: return
+        } else {
+            null
+        }
+
+        stopScan()
+        cancelReconnect()
+        experimentJob?.cancel()
+        experimentJob = null
+        explicitDisconnect = true
+        client.disconnect()
+
+        val startedAt = System.currentTimeMillis()
+        packetLog.startSession(startedAt)
+        packetLog.add(
+            LogKind.SYSTEM,
+            "SESSION",
+            "Experiment started; mode=${mode.reportName}; scenario=${scenario?.id ?: "none"}",
+        )
+
+        _result.value = null
+        _experiment.value = ResearchExperiment(
+            mode = mode,
+            scenario = scenario,
+            deviceName = item.name,
+            startedAt = startedAt,
+        )
+        experimentAddress = item.address
+        _screen.value = LabScreen.Experiment
+
+        experimentJob = viewModelScope.launch {
+            _connectingAddress.value = item.address
+            try {
+                openSession(
+                    address = item.address,
+                    name = item.name,
+                    requestMtu = _requestMtuOnConnect.value,
+                    notifyErrors = true,
+                )
+            } finally {
+                _connectingAddress.value = null
+            }
+        }
+    }
+
+    /** Retries the connection of the open experiment without starting a new session. */
+    fun retryExperimentConnection() {
+        val experiment = _experiment.value ?: return
+        val address = experimentAddress ?: return
+        if (_connectingAddress.value != null) return
+        cancelReconnect()
+        experimentJob?.cancel()
+        experimentJob = viewModelScope.launch {
+            _connectingAddress.value = address
+            try {
+                openSession(
+                    address = address,
+                    name = experiment.deviceName,
+                    requestMtu = _requestMtuOnConnect.value,
+                    notifyErrors = true,
+                )
+            } finally {
+                _connectingAddress.value = null
+            }
+        }
+    }
+
+    fun completeScenarioStep() {
+        val experiment = _experiment.value ?: return
+        val step = experiment.currentStep ?: return
+        if (step.kind == ResearchStepKind.OBSERVATION) return
+        packetLog.marker("Step ${step.id}: done")
+        advanceScenario(
+            experiment,
+            ResearchStepAnswer(stepId = step.id, status = ResearchStepStatus.CONFIRMED),
+        )
+    }
+
+    fun observeScenarioStep(value: String?, unit: String?, comment: String?) {
+        val experiment = _experiment.value ?: return
+        val step = experiment.currentStep ?: return
+        if (step.kind != ResearchStepKind.OBSERVATION) return
+        packetLog.marker("Step ${step.id}: ${ObservationText.format(value, unit, comment)}")
+        advanceScenario(
+            experiment,
+            ResearchStepAnswer(
+                stepId = step.id,
+                status = ResearchStepStatus.OBSERVED,
+                value = value?.trim()?.ifBlank { null },
+                unit = unit?.trim()?.ifBlank { null },
+                comment = comment?.trim()?.ifBlank { null },
+            ),
+        )
+    }
+
+    fun skipScenarioStep() {
+        val experiment = _experiment.value ?: return
+        val step = experiment.currentStep ?: return
+        packetLog.marker("Step ${step.id}: skipped")
+        advanceScenario(
+            experiment,
+            ResearchStepAnswer(stepId = step.id, status = ResearchStepStatus.SKIPPED),
+        )
+    }
+
+    private fun advanceScenario(experiment: ResearchExperiment, answer: ResearchStepAnswer) {
+        _experiment.value = experiment.copy(
+            stepIndex = experiment.stepIndex + 1,
+            stepAnswers = experiment.stepAnswers + answer,
+        )
+    }
+
+    /** Adds a free-form observation to the running experiment. */
+    fun addMarker(value: String?, unit: String?, comment: String?) {
+        if (_experiment.value == null) return
+        packetLog.marker("Marker: ${ObservationText.format(value, unit, comment)}")
+    }
+
+    /** Finishes the experiment, stops recording and opens the shareable report. */
+    fun finishExperiment() {
+        val experiment = _experiment.value ?: return
+        if (finishing) return
+        finishing = true
+        try {
+            experimentJob?.cancel()
+            experimentJob = null
+            _connectingAddress.value = null
+
+            val snapshot = packetLog.finishSession()
+            val state = gattState.value
+            val completed = experiment.scenarioCompleted
+            val report = buildReport(experiment, snapshot, state, completed)
+
+            _result.value = ResearchResult(
+                fileName = researchFileName(snapshot.endedAt),
+                report = report,
+                entries = snapshot.entries.size,
+                droppedEntries = snapshot.droppedEntries,
+                durationMs = snapshot.endedAt - snapshot.startedAt,
+                mode = experiment.mode,
+                scenarioId = experiment.scenario?.id,
+            )
+            _experiment.value = null
+            experimentAddress = null
+            _screen.value = LabScreen.Result
+
+            explicitDisconnect = true
+            cancelReconnect()
+            client.disconnect()
+        } finally {
+            finishing = false
+        }
+    }
+
+    /** Leaves the experiment without saving anything. */
+    fun cancelExperiment() {
+        if (_experiment.value == null) return
+        experimentJob?.cancel()
+        experimentJob = null
+        _connectingAddress.value = null
+        packetLog.discardSession()
+        _experiment.value = null
+        experimentAddress = null
+        explicitDisconnect = true
+        cancelReconnect()
+        client.disconnect()
+        _screen.value = LabScreen.Scan
+    }
+
+    fun dismissResult() {
+        _result.value = null
+        packetLog.discardSession()
+        _screen.value = LabScreen.Scan
+    }
+
+    fun markResultSaved() {
+        _result.value = _result.value?.copy(saved = true)
+    }
+
+    fun markResultShared() {
+        _result.value = _result.value?.copy(shared = true)
     }
 
     /** Stops automatic restore attempts; the remembered device itself is kept. */
@@ -414,67 +628,106 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addMarker(text: String) {
-        packetLog.marker(text)
-    }
-
-    fun clearLog() {
-        packetLog.clear()
-    }
-
-    fun exportCsv(): String = LogExporter.toCsv(exportMetadata(), entries.value)
-
-    fun exportLogText(): String = LogExporter.toText(entries.value)
-
-    fun exportGattDump(): String = buildGattDump(gattState.value)
-
-    private fun buildGattDump(state: GattState): String {
-        return buildString {
-            appendLine("# Plan & Measure BLE Lab - GATT dump")
-            appendLine("# device: ${state.deviceName ?: "unknown"} [${state.deviceAddress ?: "?"}]")
-            appendLine("# mtu: ${state.mtu}")
-            appendLine("# android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine()
-            for (service in state.services) {
-                appendLine("service ${service.uuid}  (${BleUuids.label(service.uuid)})")
-                for (characteristic in service.characteristics) {
-                    appendLine(
-                        "  char ${characteristic.uuid}  [${characteristic.propertiesLabel}]" +
-                            "  (${BleUuids.label(characteristic.uuid)})",
+    private fun buildReport(
+        experiment: ResearchExperiment,
+        snapshot: ResearchLogSnapshot,
+        state: GattState,
+        completed: Boolean,
+    ): String {
+        val steps = buildList {
+            experiment.stepAnswers.forEach { add(it.toReportLine()) }
+            if (!completed) {
+                experiment.currentStep?.let {
+                    add(
+                        ResearchStepAnswer(
+                            stepId = it.id,
+                            status = ResearchStepStatus.ABORTED,
+                        ).toReportLine(),
                     )
-                    if (characteristic.descriptorUuids.isNotEmpty()) {
-                        appendLine(
-                            "       descriptors: " +
-                                characteristic.descriptorUuids.joinToString(", ") { BleUuids.label(it) },
-                        )
-                    }
+                }
+            }
+        }
+        return LogExporter.toResearchReport(
+            ResearchReportData(
+                metadata = reportMetadata(experiment, snapshot, state, completed),
+                gattDump = buildGattDump(state),
+                steps = steps,
+                entries = snapshot.entries,
+                droppedEntries = snapshot.droppedEntries,
+            ),
+        )
+    }
+
+    private fun reportMetadata(
+        experiment: ResearchExperiment,
+        snapshot: ResearchLogSnapshot,
+        state: GattState,
+        completed: Boolean,
+    ): List<Pair<String, String>> {
+        val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val device = LogSanitizer.redact(
+            state.deviceName ?: experiment.deviceName ?: "unknown",
+        )
+        val phone = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        return buildList {
+            add("format_version" to "1")
+            add("tool" to "Plan & Measure BLE Lab")
+            add("app" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            add("started_at" to timeFormat.format(Date(snapshot.startedAt)))
+            add("ended_at" to timeFormat.format(Date(snapshot.endedAt)))
+            add("duration_ms" to (snapshot.endedAt - snapshot.startedAt).toString())
+            add("mode" to experiment.mode.reportName)
+            add("scenario" to (experiment.scenario?.id ?: "none"))
+            if (experiment.scenario != null) {
+                add("scenario_completed" to completed.toString())
+            }
+            add("device" to device)
+            add("mtu" to state.mtu.toString())
+            add("android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            add("phone" to phone.ifEmpty { "unknown" })
+            add("records" to snapshot.entries.size.toString())
+            add("total_entries" to (snapshot.entries.size + snapshot.droppedEntries).toString())
+            add("truncated" to (snapshot.droppedEntries > 0).toString())
+            add("dropped_entries" to snapshot.droppedEntries.toString())
+            snapshot.entries.firstOrNull()?.let { add("first_seq" to it.seq.toString()) }
+        }
+    }
+
+    /** GATT tree as plain lines; the report prefixes every line with `#` (ADR 0052). */
+    private fun buildGattDump(state: GattState): String = buildString {
+        for (service in state.services) {
+            appendLine("service ${service.uuid}  (${BleUuids.label(service.uuid)})")
+            for (characteristic in service.characteristics) {
+                appendLine(
+                    "  char ${characteristic.uuid}  [${characteristic.propertiesLabel}]" +
+                        "  (${BleUuids.label(characteristic.uuid)})",
+                )
+                if (characteristic.descriptorUuids.isNotEmpty()) {
+                    appendLine(
+                        "       descriptors: " +
+                            characteristic.descriptorUuids.joinToString(", ") { BleUuids.label(it) },
+                    )
                 }
             }
         }
     }
 
-    private fun exportMetadata(): List<Pair<String, String>> {
-        val state = gattState.value
-        val exportedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-        return listOf(
-            "tool" to "Plan & Measure BLE Lab",
-            "exported_at" to exportedAt,
-            "device_name" to (state.deviceName ?: "unknown"),
-            "device_address" to (state.deviceAddress ?: "unknown"),
-            "mtu" to state.mtu.toString(),
-            "android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-            "phone" to "${Build.MANUFACTURER} ${Build.MODEL}",
-        )
+    private fun researchFileName(endedAt: Long): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(endedAt))
+        return "ble-session-$stamp.txt"
     }
 
     override fun onCleared() {
         stopScan()
         cancelReconnect()
+        experimentJob?.cancel()
+        packetLog.discardSession()
         client.disconnect()
         super.onCleared()
     }
 
     private companion object {
+        val LEGACY_LOG_FILES = listOf("ble-log.txt", "gatt.txt")
         const val SCAN_PUBLISH_INTERVAL_MS = 2_000L
         const val FIRST_RECONNECT_DELAY_MS = 2_000L
         val RECONNECT_DELAYS_MS = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L)

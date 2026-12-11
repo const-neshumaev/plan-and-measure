@@ -4,4 +4,8 @@
     <files-path
         name="survey_photos"
         path="surveys/photos/" />
+    <!-- Temporary copy of a finished research report used by the share sheet. -->
+    <cache-path
+        name="research_reports"
+        path="research/" />
 </paths>

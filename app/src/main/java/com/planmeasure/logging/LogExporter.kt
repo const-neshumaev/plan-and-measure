@@ -1,23 +1,59 @@
 package com.planmeasure.logging
 
+/** Everything needed to render one human- and machine-readable research report. */
+data class ResearchReportData(
+    val metadata: List<Pair<String, String>>,
+    val gattDump: String,
+    val steps: List<String>,
+    val entries: List<LogEntry>,
+    val droppedEntries: Int,
+)
+
 /**
- * Converts captured traffic into artifacts that can be shared with the analysis step
- * (spreadsheet, AI agent, notes).
+ * Converts a finished research session into a single plain-text report.
+ *
+ * The report keeps the metadata as `#` comments, the GATT tree as comments, the scenario
+ * answers as `# step:` lines and the traffic as a CSV table. One file is enough to attach
+ * to an email and to parse with an agent; no MAC addresses or other nearby devices are
+ * present because they are filtered before they reach the log (ADR 0052).
  */
 object LogExporter {
 
-    /**
-     * Builds a CSV file with a `#`-prefixed metadata header.
-     *
-     * The header keeps device/MTU/Android details next to the frames, which is important:
-     * the same device may pack data differently depending on the negotiated MTU.
-     */
-    fun toCsv(metadata: List<Pair<String, String>>, entries: List<LogEntry>): String {
+    private const val LOG_HEADER = "seq,clock,elapsed_ms,kind,source,message,size,hex,ascii"
+
+    fun toResearchReport(data: ResearchReportData): String {
         val out = StringBuilder()
-        for ((key, value) in metadata) {
-            out.append("# ").append(key).append(": ").append(value).append('\n')
+        out.append("# Plan & Measure BLE Lab - research session\n")
+        for ((key, value) in data.metadata) {
+            out.append("# ").append(key).append(": ").append(oneLine(value)).append('\n')
         }
-        out.append("seq,clock,elapsed_ms,kind,source,message,size,hex,ascii\n")
+        if (data.droppedEntries > 0) {
+            out.append("# WARNING: buffer overflowed; oldest ")
+                .append(data.droppedEntries)
+                .append(" record(s) were dropped.\n")
+        }
+
+        out.append("#\n# GATT\n")
+        if (data.gattDump.isBlank()) {
+            out.append("# no services discovered\n")
+        } else {
+            for (line in data.gattDump.lineSequence()) {
+                if (line.isNotBlank()) out.append("# ").append(line).append('\n')
+            }
+        }
+
+        if (data.steps.isNotEmpty()) {
+            out.append("#\n# STEPS\n")
+            for (line in data.steps) out.append(oneLine(line)).append('\n')
+        }
+
+        out.append("#\n# LOG\n")
+        out.append(LOG_HEADER).append('\n')
+        appendRows(out, data.entries)
+        return out.toString()
+    }
+
+    private fun appendRows(out: StringBuilder, entries: List<LogEntry>) {
         for (entry in entries) {
             out.append(entry.seq).append(',')
             out.append(escape(entry.clock)).append(',')
@@ -29,31 +65,10 @@ object LogExporter {
             out.append(escape(entry.hex.orEmpty())).append(',')
             out.append(escape(entry.ascii.orEmpty())).append('\n')
         }
-        return out.toString()
     }
 
-    /** Human-readable log used for the clipboard and for pasting into chat with the agent. */
-    fun toText(entries: List<LogEntry>): String {
-        val out = StringBuilder()
-        for (entry in entries) {
-            out.append(formatEntry(entry)).append('\n')
-        }
-        return out.toString()
-    }
-
-    /** One log line without the trailing newline. Shared by the clipboard and the file sink. */
-    fun formatEntry(entry: LogEntry): String {
-        val out = StringBuilder()
-        out.append('#').append(entry.seq)
-            .append(' ').append(entry.clock)
-            .append(" +").append(entry.elapsedMs).append("ms")
-            .append(' ').append(entry.kind.name)
-            .append(' ').append(entry.source)
-            .append(": ").append(entry.message)
-        entry.hex?.let { out.append(" | ").append(it) }
-        entry.ascii?.let { out.append(" |").append(it).append('|') }
-        return out.toString()
-    }
+    private fun oneLine(value: String): String =
+        value.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
 
     private fun escape(value: String): String {
         val needsQuotes = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
