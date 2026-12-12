@@ -54,6 +54,7 @@
     <string name="connect_section_other">Другие устройства</string>
     <string name="connect_connected_title">Дальномер подключён</string>
     <string name="connect_connected_hint">Приложение готово принимать измерения.</string>
+    <string name="connect_unsupported_measurements">Устройство подключено, но поддерживаемых измерений от него нет.</string>
     <string name="connect_reconnecting">Восстанавливаем соединение с %1$s…</string>
     <string name="connect_reconnect_cancel">Отменить</string>
     <string name="connect_done">Готово</string>
@@ -467,6 +468,8 @@
     <string name="lab_reconnecting">Переподключение…</string>
     <string name="lab_not_connected">Нет подключения</string>
     <string name="lab_no_services">Сервисы не найдены</string>
+    <string name="lab_protocol">Протокол: %1$s</string>
+    <string name="lab_protocol_unknown">не определён</string>
     <string name="lab_retry_connection">Подключиться</string>
     <string name="lab_elapsed">прошло %1$s</string>
     <string name="lab_step_progress">Шаг %1$d из %2$d</string>

@@ -68,8 +68,11 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     val droppedEntries = packetLog.droppedEntries
     val gattState = client.state
 
-    /** Decoded measurements from the rangefinder; the measurement screens decide what to save. */
+    /** Decoded measurements from the selected protocol; the measurement screens decide what to save. */
     val deviceFrames = client.frames
+
+    /** Protocol chosen for the current connection, or `null` for an unknown device. */
+    val selectedProtocol = client.selectedProtocol
 
     private val _screen = MutableStateFlow(LabScreen.Scan)
     val screen = _screen.asStateFlow()
@@ -95,7 +98,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     val requestMtuOnConnect = _requestMtuOnConnect.asStateFlow()
 
     /** The device that will be restored when the connection is lost or the app restarts. */
-    private val _lastDevice = MutableStateFlow(lastDeviceStorage.load())
+    private val _lastDevice = MutableStateFlow(lastDeviceStorage.load()?.takeIf { it.verified })
     val lastDevice = _lastDevice.asStateFlow()
 
     /** True while the app is trying to reconnect to [lastDevice] without user interaction. */
@@ -113,6 +116,9 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     private var experimentAddress: String? = null
     private var finishing = false
 
+    /** Name from the scan result, used when the connected device reports no local name. */
+    private var activeDeviceName: String? = null
+
     /** Set by [disconnect]: a lost link is expected then and must not be restored. */
     private var explicitDisconnect = false
 
@@ -124,6 +130,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     init {
         deleteLegacyLogs()
         observeConnection()
+        observeProtocolConfirmation()
         restoreLastDevice()
     }
 
@@ -163,27 +170,72 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     private fun observeConnection() {
         viewModelScope.launch {
             var wasConnected = false
+            var connectedAddress: String? = null
             client.state.collect { state ->
-                if (wasConnected && !state.connected && !explicitDisconnect && !sessionInProgress) {
-                    onConnectionLost()
+                if (state.connected && state.deviceAddress != null) {
+                    connectedAddress = state.deviceAddress
                 }
+                if (wasConnected && !state.connected && !explicitDisconnect && !sessionInProgress) {
+                    val address = connectedAddress
+                    connectedAddress = null
+                    if (_experiment.value != null) {
+                        packetLog.add(
+                            LogKind.SYSTEM,
+                            "CONNECT",
+                            "Connection lost during experiment",
+                        )
+                    } else {
+                        onConnectionLost(address)
+                    }
+                }
+                if (!state.connected) connectedAddress = null
                 wasConnected = state.connected
             }
         }
     }
 
-    private fun onConnectionLost() {
+    /**
+     * Restores only the confirmed measurement device. A link lost while connected to some other
+     * device is not redirected to the rangefinder behind the user's back.
+     */
+    private fun onConnectionLost(address: String?) {
         val device = _lastDevice.value
-        packetLog.add(
-            LogKind.SYSTEM,
-            "CONNECT",
-            if (device != null) "Connection lost, restoring" else "Connection lost",
-        )
-        if (device != null) startReconnect(device)
+        if (device != null && address == device.address) {
+            packetLog.add(LogKind.SYSTEM, "CONNECT", "Connection lost, restoring")
+            startReconnect(device)
+        } else {
+            packetLog.add(LogKind.SYSTEM, "CONNECT", "Connection lost")
+        }
+    }
+
+    /**
+     * Stores a device as the measurement one only after its protocol produced a real frame.
+     *
+     * Experiments never update it: the lab session serves research and must not move the
+     * measurement connection to the device that happened to be investigated (ADR 0052, 0053).
+     */
+    private fun observeProtocolConfirmation() {
+        viewModelScope.launch {
+            client.selectedProtocol.collect { protocol ->
+                if (protocol?.confirmed != true) return@collect
+                if (_experiment.value != null) return@collect
+                if (_screen.value != LabScreen.Scan) return@collect
+                val state = client.state.value
+                val address = state.deviceAddress ?: return@collect
+                val remembered = RememberedDevice(
+                    address = address,
+                    name = state.deviceName ?: activeDeviceName,
+                    protocolId = protocol.id,
+                    verified = true,
+                )
+                lastDeviceStorage.save(remembered)
+                _lastDevice.value = remembered
+            }
+        }
     }
 
     private fun restoreLastDevice() {
-        val device = _lastDevice.value ?: return
+        val device = _lastDevice.value?.takeIf { it.verified } ?: return
         packetLog.add(LogKind.SYSTEM, "CONNECT", "Restoring last device")
         startReconnect(device, firstDelayMs = 0L)
     }
@@ -364,20 +416,16 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 if (notifyErrors) _snackbar.tryEmit(tr(R.string.error_connection_failed))
                 return@withLock false
             }
+            activeDeviceName = client.state.value.deviceName ?: name
             if (requestMtu) client.requestMtu(517)
             if (!client.discoverServices()) {
                 if (notifyErrors) _snackbar.tryEmit(tr(R.string.error_discovery_failed))
                 return@withLock false
             }
+            client.resolveMeasurementProtocol()
             client.subscribeAll()
 
             explicitDisconnect = false
-            val remembered = RememberedDevice(
-                address = address,
-                name = client.state.value.deviceName ?: name,
-            )
-            lastDeviceStorage.save(remembered)
-            _lastDevice.value = remembered
             true
         } finally {
             sessionInProgress = false
@@ -678,6 +726,9 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
             add("duration_ms" to (snapshot.endedAt - snapshot.startedAt).toString())
             add("mode" to experiment.mode.reportName)
             add("scenario" to (experiment.scenario?.id ?: "none"))
+            val protocol = client.selectedProtocol.value
+            add("protocol" to (protocol?.id ?: "unknown"))
+            add("protocol_confirmed" to (protocol?.confirmed == true).toString())
             if (experiment.scenario != null) {
                 add("scenario_completed" to completed.toString())
             }

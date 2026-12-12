@@ -57,6 +57,7 @@ import com.planmeasure.ble.BleUuids
 import com.planmeasure.ble.GattCharInfo
 import com.planmeasure.ble.GattServiceInfo
 import com.planmeasure.ble.GattState
+import com.planmeasure.ble.SelectedProtocol
 import com.planmeasure.logging.Hex
 import com.planmeasure.logging.LogEntry
 import com.planmeasure.logging.LogKind
@@ -74,6 +75,7 @@ fun ExperimentScreen(viewModel: LabViewModel) {
     val experiment by viewModel.experiment.collectAsState()
     val connectingAddress by viewModel.connectingAddress.collectAsState()
     val reconnecting by viewModel.reconnecting.collectAsState()
+    val selectedProtocol by viewModel.selectedProtocol.collectAsState()
 
     var selectedTab by remember { mutableStateOf(0) }
     var observationForStep by remember { mutableStateOf(false) }
@@ -83,6 +85,7 @@ fun ExperimentScreen(viewModel: LabViewModel) {
         SessionHeader(
             experiment = experiment,
             gattState = gattState,
+            selectedProtocol = selectedProtocol,
             connectingAddress = connectingAddress,
             reconnecting = reconnecting,
             onRetry = viewModel::retryExperimentConnection,
@@ -161,11 +164,14 @@ fun ExperimentScreen(viewModel: LabViewModel) {
 private fun SessionHeader(
     experiment: ResearchExperiment?,
     gattState: GattState,
+    selectedProtocol: SelectedProtocol?,
     connectingAddress: String?,
     reconnecting: Boolean,
     onRetry: () -> Unit,
 ) {
     val startedAt = experiment?.startedAt
+    val protocolText = selectedProtocol?.id
+        ?: stringResource(R.string.lab_protocol_unknown)
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAt) {
         if (startedAt == null) return@LaunchedEffect
@@ -251,6 +257,10 @@ private fun SessionHeader(
                         gattState.services.size,
                         gattState.services.size,
                     ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = stringResource(R.string.lab_protocol, protocolText),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

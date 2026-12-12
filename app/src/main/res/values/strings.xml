@@ -52,6 +52,7 @@
     <string name="connect_section_other">Other devices</string>
     <string name="connect_connected_title">Rangefinder connected</string>
     <string name="connect_connected_hint">The app is ready to receive measurements.</string>
+    <string name="connect_unsupported_measurements">Connected, but this device does not send supported measurements.</string>
     <string name="connect_reconnecting">Restoring connection to %1$s…</string>
     <string name="connect_reconnect_cancel">Cancel</string>
     <string name="connect_done">Done</string>
@@ -441,6 +442,8 @@
     <string name="lab_reconnecting">Reconnecting…</string>
     <string name="lab_not_connected">Not connected</string>
     <string name="lab_no_services">No services discovered</string>
+    <string name="lab_protocol">Protocol: %1$s</string>
+    <string name="lab_protocol_unknown">not detected</string>
     <string name="lab_retry_connection">Reconnect</string>
     <string name="lab_elapsed">%1$s elapsed</string>
     <string name="lab_step_progress">Step %1$d of %2$d</string>

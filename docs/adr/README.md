@@ -79,3 +79,4 @@ ADR не нужен для багфиксов, переименований, л�
 | [0050](0050-attach-plan3d-bindings-to-opening-corner.md) | Вести привязки проёма 3D-плана прямо к его нижнему углу | Accepted | 2026-12-09 |
 | [0051](0051-export-plan3d-per-wall-sheets.md) | Печатать 3D-план обзором и отдельными листами стен | Accepted | 2026-12-10 |
 | [0052](0052-research-logs-are-explicit-experiment-sessions.md) | Делать журнал исследования явной сессией эксперимента | Accepted | 2026-12-11 |
+| [0053](0053-identify-measurement-protocol-by-device-profile.md) | Определять протокол измерений по профилю устройства | Accepted | 2026-12-12 |
