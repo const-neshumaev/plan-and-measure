@@ -45,6 +45,7 @@ import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.ble.GattState
 import com.planmeasure.ble.ScanItem
+import com.planmeasure.ble.SelectedProtocol
 import com.planmeasure.ble.looksLikeRangefinder
 import com.planmeasure.ui.components.BleAvailabilityGate
 
@@ -61,6 +62,7 @@ fun ConnectScreen(viewModel: LabViewModel, onDone: () -> Unit) {
     val connectingAddress by viewModel.connectingAddress.collectAsState()
     val reconnecting by viewModel.reconnecting.collectAsState()
     val lastDevice by viewModel.lastDevice.collectAsState()
+    val selectedProtocol by viewModel.selectedProtocol.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -95,6 +97,7 @@ fun ConnectScreen(viewModel: LabViewModel, onDone: () -> Unit) {
             if (gattState.connected) {
                 ConnectedContent(
                     state = gattState,
+                    selectedProtocol = selectedProtocol,
                     onDone = onDone,
                     onDisconnect = viewModel::disconnect,
                 )
@@ -345,6 +348,7 @@ private fun DeviceRow(
 @Composable
 private fun ConnectedContent(
     state: GattState,
+    selectedProtocol: SelectedProtocol?,
     onDone: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -398,6 +402,13 @@ private fun ConnectedContent(
                     text = stringResource(R.string.connect_connected_hint),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (state.services.isNotEmpty() && selectedProtocol == null) {
+                    Text(
+                        text = stringResource(R.string.connect_unsupported_measurements),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         }
 

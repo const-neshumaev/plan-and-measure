@@ -13,7 +13,6 @@ import com.planmeasure.logging.LogKind
 import com.planmeasure.logging.LogSanitizer
 import com.planmeasure.logging.PacketLog
 import com.planmeasure.protocol.DistanceFrame
-import com.planmeasure.protocol.FrameCodec
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +36,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   research experiment is recording; outside an experiment the log is inert.
  * - The callback object is created per connection, which makes late callbacks from a
  *   previous connection easy to ignore.
+ * - Measurement protocols are selected from the discovered GATT profile; the client never
+ *   writes to a device just to find out what it is (ADR 0053).
  * - Device addresses never reach the log: reports must not contain identifiers (ADR 0052).
  */
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -50,8 +51,13 @@ class BleGattClient(
 
     private val _frames = MutableSharedFlow<DistanceFrame>(extraBufferCapacity = 16)
 
-    /** Decoded measurements from [BleUuids.MEASUREMENT_CHARACTERISTIC], without replay. */
+    /** Decoded measurements from the selected protocol, without replay. */
     val frames: SharedFlow<DistanceFrame> = _frames.asSharedFlow()
+
+    private val _selectedProtocol = MutableStateFlow<SelectedProtocol?>(null)
+
+    /** Protocol chosen for the current connection; see [MeasurementProtocols]. */
+    val selectedProtocol: StateFlow<SelectedProtocol?> = _selectedProtocol.asStateFlow()
 
     private var gatt: BluetoothGatt? = null
     private var connectDeferred: CompletableDeferred<Boolean>? = null
@@ -128,6 +134,67 @@ class BleGattClient(
         val current = gatt ?: return false
         val result = runOp(GattOp.SERVICES) { current.discoverServices() }
         return result as? Boolean ?: false
+    }
+
+    /**
+     * Chooses a measurement protocol for the discovered services.
+     *
+     * A unique GATT match is selected immediately. Only when several protocols share the profile
+     * are Device Information values read, and even then a protocol stays unconfirmed until the
+     * first frame decodes. Nothing is written to the device to find out what it is.
+     */
+    suspend fun resolveMeasurementProtocol(): SelectedProtocol? {
+        var candidates = MeasurementProtocols.candidates(_state.value)
+        if (candidates.size > 1) {
+            readDeviceInfo()
+            candidates = MeasurementProtocols.candidates(_state.value)
+        }
+
+        val selected = candidates.singleOrNull()?.let { SelectedProtocol(it.id) }
+        _selectedProtocol.value = selected
+        when {
+            selected != null -> log.add(
+                LogKind.SYSTEM,
+                "PROTOCOL",
+                "Matched ${selected.id} by GATT profile",
+            )
+
+            candidates.isEmpty() -> log.add(
+                LogKind.SYSTEM,
+                "PROTOCOL",
+                "No measurement protocol matches this device",
+            )
+
+            else -> log.add(
+                LogKind.SYSTEM,
+                "PROTOCOL",
+                "Ambiguous protocols: ${candidates.joinToString { it.id }}; waiting for a frame",
+            )
+        }
+        return selected
+    }
+
+    private suspend fun readDeviceInfo() {
+        val manufacturer = readDeviceInfoText(BleUuids.MANUFACTURER_NAME)
+        val model = readDeviceInfoText(BleUuids.MODEL_NUMBER)
+        if (manufacturer == null && model == null) return
+        _state.update { current ->
+            current.copy(
+                deviceInfo = current.deviceInfo.copy(
+                    manufacturer = manufacturer ?: current.deviceInfo.manufacturer,
+                    model = model ?: current.deviceInfo.model,
+                ),
+            )
+        }
+    }
+
+    private suspend fun readDeviceInfoText(uuid: UUID): String? {
+        val present = _state.value.allCharacteristics.any { it.uuid == uuid && it.canRead }
+        if (!present) return null
+        val value = readCharacteristic(uuid) ?: return null
+        return String(value, Charsets.US_ASCII)
+            .trim { it == '\u0000' || it.isWhitespace() }
+            .ifEmpty { null }
     }
 
     suspend fun readCharacteristic(chUuid: UUID): ByteArray? {
@@ -465,10 +532,10 @@ class BleGattClient(
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
     ) {
-        val frame = FrameCodec.decode(value)
-        if (frame != null && characteristic.uuid == BleUuids.MEASUREMENT_CHARACTERISTIC) {
-            _frames.tryEmit(frame)
-        }
+        val decoded = decodeMeasurement(characteristic.uuid, value)
+        decoded?.let { markProtocolConfirmed(it.protocol) }
+        val frame = decoded?.frame
+        if (frame != null) _frames.tryEmit(frame)
         val message = if (frame != null) {
             val shown = if (frame.normalizedText == frame.valueText) {
                 "=> ${frame.normalizedText} ${frame.unitText}"
@@ -488,6 +555,40 @@ class BleGattClient(
             message,
             value,
         )
+    }
+
+    /**
+     * Decodes a notification with the selected protocol, or with the candidates while several
+     * protocols share the GATT profile.
+     */
+    private fun decodeMeasurement(
+        characteristic: UUID,
+        value: ByteArray,
+    ): DecodedMeasurement? {
+        val selected = _selectedProtocol.value
+        if (selected != null) {
+            val protocol = MeasurementProtocols.byId(selected.id) ?: return null
+            if (protocol.measurementCharacteristic != characteristic) return null
+            val frame = protocol.decode(value) ?: return null
+            return DecodedMeasurement(protocol, frame)
+        }
+        return MeasurementProtocols.decode(
+            candidates = MeasurementProtocols.candidates(_state.value),
+            characteristic = characteristic,
+            value = value,
+        )
+    }
+
+    private fun markProtocolConfirmed(protocol: MeasurementProtocol) {
+        val current = _selectedProtocol.value
+        if (current?.id == protocol.id) {
+            if (current.confirmed) return
+            _selectedProtocol.value = current.copy(confirmed = true)
+            log.add(LogKind.SYSTEM, "PROTOCOL", "Confirmed ${protocol.id} by a decoded frame")
+        } else {
+            _selectedProtocol.value = SelectedProtocol(protocol.id, confirmed = true)
+            log.add(LogKind.SYSTEM, "PROTOCOL", "Selected ${protocol.id} by a decoded frame")
+        }
     }
 
     private fun refreshServices(g: BluetoothGatt) {
@@ -562,6 +663,7 @@ class BleGattClient(
             }
         }
         _state.value = GattState()
+        _selectedProtocol.value = null
     }
 
     private fun isActive(callback: BluetoothGattCallback): Boolean = activeCallback === callback

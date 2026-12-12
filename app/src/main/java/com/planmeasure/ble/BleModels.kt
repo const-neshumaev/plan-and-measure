@@ -14,6 +14,18 @@ data class ScanItem(
     val connectable: Boolean,
 )
 
+/** Optional Device Information Service values used to tell similar profiles apart. */
+data class DeviceInfo(
+    val manufacturer: String? = null,
+    val model: String? = null,
+)
+
+/** Protocol selected for the current connection and whether a frame has confirmed it. */
+data class SelectedProtocol(
+    val id: String,
+    val confirmed: Boolean = false,
+)
+
 /** Immutable snapshot of one characteristic. */
 data class GattCharInfo(
     val uuid: UUID,
@@ -65,6 +77,7 @@ data class GattState(
     val deviceAddress: String? = null,
     val mtu: Int = DEFAULT_MTU,
     val services: List<GattServiceInfo> = emptyList(),
+    val deviceInfo: DeviceInfo = DeviceInfo(),
 ) {
     val allCharacteristics: List<GattCharInfo>
         get() = services.flatMap { it.characteristics }
