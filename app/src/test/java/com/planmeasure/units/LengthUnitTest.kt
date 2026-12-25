@@ -1,9 +1,12 @@
 package com.planmeasure.units
 
+import com.planmeasure.protocol.DistanceFormat
+import com.planmeasure.protocol.DistanceFrame
 import com.planmeasure.protocol.DistanceUnit
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LengthUnitTest {
@@ -58,5 +61,58 @@ class LengthUnitTest {
     @Test
     fun returnsDamagedTextAsIs() {
         assertEquals("not a number", Length.format("not a number", LengthUnit.METERS))
+        assertEquals("NaN", Length.format("NaN", LengthUnit.METERS))
+        assertEquals("Infinity", Length.format("Infinity", LengthUnit.METERS))
+        assertEquals("1e999999999", Length.format("1e999999999", LengthUnit.METERS))
+        assertEquals("1e999", Length.format("1e999", LengthUnit.METERS))
+        assertEquals("1e-999", Length.format("1e-999", LengthUnit.METERS))
+        assertTrue(Length.format("1".repeat(1_000), LengthUnit.METERS).length == 64)
     }
+
+    @Test
+    fun rejectsUnsafeCanonicalConversions() {
+        assertNull(Length.canonical(BigDecimal("1e999999999")))
+        assertNull(Length.canonical(BigDecimal("1e-999999999")))
+        assertNull(Length.canonical(BigDecimal("1000000001")))
+        assertNull(Length.toMillimeters(BigDecimal("1e999999999"), LengthUnit.METERS))
+        assertNull(Length.toMillimeters(BigDecimal("1000000000"), LengthUnit.METERS))
+        assertEquals("0", Length.canonical(BigDecimal("0E+999999999")))
+        assertEquals("0", Length.toMillimeters(BigDecimal("0E+999999999"), LengthUnit.METERS))
+    }
+
+    @Test
+    fun canonicalizesOnlyBoundedValidFrames() {
+        assertEquals("0", forgedFrame("0").toCanonicalMillimeters())
+        assertEquals("100000", forgedFrame("100.000").toCanonicalMillimeters())
+        assertNull(forgedFrame("100.001").toCanonicalMillimeters())
+        assertNull(forgedFrame("-1").toCanonicalMillimeters())
+        assertNull(forgedFrame("1e999999999").toCanonicalMillimeters())
+        assertNull(forgedFrame("1".repeat(1_000)).toCanonicalMillimeters())
+        assertNull(
+            forgedFrame("1").copy(normalizedValue = Double.POSITIVE_INFINITY)
+                .toCanonicalMillimeters(),
+        )
+        assertNull(forgedFrame("1", unit = DistanceUnit.UNKNOWN).toCanonicalMillimeters())
+        assertEquals(
+            "100000",
+            forgedFrame("100000", unit = DistanceUnit.MILLIMETERS).toCanonicalMillimeters(),
+        )
+        assertNull(forgedFrame("0").toPositiveCanonicalMillimeters())
+        assertEquals("100000", forgedFrame("100.000").toPositiveCanonicalMillimeters())
+        assertNull(forgedFrame("100.001").toPositiveCanonicalMillimeters())
+    }
+
+    private fun forgedFrame(
+        normalizedText: String,
+        unit: DistanceUnit = DistanceUnit.METERS,
+    ): DistanceFrame = DistanceFrame(
+        raw = "",
+        prefix = 'D',
+        format = DistanceFormat.METERS,
+        unit = unit,
+        unitText = "m",
+        valueText = normalizedText,
+        normalizedValue = 0.0,
+        normalizedText = normalizedText,
+    )
 }

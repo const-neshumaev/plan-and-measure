@@ -48,14 +48,20 @@ data class DistanceFrame(
     val normalizedText: String,
 ) {
 
-    /** Distance in millimeters, or `null` when the unit is unknown. */
+    /** Distance in millimeters, or `null` when the unit is unknown or the value is unusable. */
     val valueMm: Double?
-        get() = when (unit) {
-            DistanceUnit.METERS -> normalizedValue * 1000.0
-            DistanceUnit.FEET -> normalizedValue * 304.8
-            DistanceUnit.INCHES -> normalizedValue * 25.4
-            DistanceUnit.MILLIMETERS -> normalizedValue
-            DistanceUnit.UNKNOWN -> null
+        get() {
+            if (!normalizedValue.isFinite() || normalizedValue < 0.0) return null
+            val millimeters = when (unit) {
+                DistanceUnit.METERS -> normalizedValue * 1000.0
+                DistanceUnit.FEET -> normalizedValue * 304.8
+                DistanceUnit.INCHES -> normalizedValue * 25.4
+                DistanceUnit.MILLIMETERS -> normalizedValue
+                DistanceUnit.UNKNOWN -> return null
+            }
+            return millimeters.takeIf {
+                it.isFinite() && it in 0.0..FrameCodec.MAX_DISTANCE_MILLIMETERS.toDouble()
+            }
         }
 }
 
@@ -71,144 +77,132 @@ object FrameCodec {
 
     const val FRAME_LENGTH = 16
 
-    /** Fractions may carry a space after the slash: `1/ 8`. */
-    private val fractionPattern = Regex("""(\d+)\s*/\s*(\d+)\s*$""")
-    private val feetInchesPattern = Regex("""^(\d+)\.(\d{2})$""")
-    private val quotePattern = Regex("""^(\d+)'(\d{2})"$""")
+    /** Accepted distance range of `oem-cbbb-ascii-v1`, inclusive at both ends. */
+    val MIN_DISTANCE_MILLIMETERS: BigDecimal = BigDecimal.ZERO
+    val MAX_DISTANCE_MILLIMETERS: BigDecimal = BigDecimal("100000")
+
+    private val metersToMillimeters = BigDecimal(1000)
+    private val feetToMillimeters = BigDecimal("304.8")
+    private val inchesToMillimeters = BigDecimal("25.4")
+    private val allowedDenominators = setOf(2, 4, 8, 16)
+
+    /**
+     * A reduced fraction occupies the end of a 16-byte frame: one-digit denominators are padded
+     * with a space (`1/ 8`), two-digit denominators are not (`13/16`).
+     */
+    private val fractionSuffixPattern = Regex(""" +([1-9][0-9]?)/( ?)([0-9]{1,2})$""")
+    private val feetInchesPattern = Regex("""^D(0|[1-9][0-9]{0,2})\.([0-9]{2})ftin$""")
+    private val quotePattern = Regex("""^D(0|[1-9][0-9]{0,2})'([0-9]{2})"$""")
+    private val metersThreeDecimalsPattern = Regex("""^D(0|[1-9][0-9]{0,2})\.([0-9]{3})m$""")
+    private val metersTwoDecimalsPattern = Regex("""^D(0|[1-9][0-9]{0,3})\.([0-9]{2})m$""")
+    private val feetPattern = Regex("""^D(0|[1-9][0-9]{0,3})\.([0-9]{2})ft$""")
 
     /**
      * Decodes a notification payload. Returns `null` for placeholders such as `D---m`,
      * for unconfirmed variants, and for anything that does not look like a measurement.
      */
     fun decode(bytes: ByteArray): DistanceFrame? {
-        if (bytes.isEmpty()) return null
+        if (bytes.size != FRAME_LENGTH) return null
+        if (bytes.any { (it.toInt() and 0xFF) !in 0x20..0x7E }) return null
         val raw = String(bytes, Charsets.US_ASCII)
-        val trimmed = raw.trimEnd { it == ' ' || it == '\u0000' }
-        if (trimmed.length < 2) return null
-        val prefix = trimmed[0]
-        if (!prefix.isLetter()) return null
+        if (raw[0] != 'D') return null
 
-        var body = trimmed.substring(1)
-        val fractionMatch = fractionPattern.find(body)?.takeIf { it.range.last == body.lastIndex }
-        val fractionText = fractionMatch?.let {
-            "${it.groupValues[1]}/${it.groupValues[2]}"
-        }
-        if (fractionMatch != null) {
-            body = body.substring(0, fractionMatch.range.first).trimEnd()
+        val trimmed = raw.trimEnd(' ')
+        if (trimmed.isEmpty()) return null
+
+        val hasFraction = trimmed.last() in '0'..'9'
+        var base = trimmed
+        var fraction: Fraction? = null
+        if (hasFraction) {
+            // Fraction frames are pinned to the right edge; spaces after the fraction are invalid.
+            if (trimmed.length != FRAME_LENGTH) return null
+            val match = fractionSuffixPattern.find(trimmed) ?: return null
+            if (match.range.last != trimmed.lastIndex) return null
+            fraction = parseFraction(match) ?: return null
+            base = trimmed.substring(0, match.range.first)
         }
 
-        quotePattern.matchEntire(body)?.let { match ->
+        quotePattern.matchEntire(base)?.let { match ->
             val feet = match.groupValues[1].toIntOrNull() ?: return null
             val inches = match.groupValues[2].toIntOrNull() ?: return null
             return feetInchesFrame(
                 raw = raw,
-                prefix = prefix,
-                valueText = body,
+                valueText = base.substring(1),
                 unitText = "' \"",
                 feet = feet,
                 inches = inches,
-                fractionText = fractionText,
+                fraction = fraction,
                 format = DistanceFormat.FEET_INCHES_QUOTE,
             )
         }
 
-        val (unitText, printedNumber) = when {
-            body.endsWith("ftin") -> "ftin" to body.dropLast(4)
-            body.endsWith("in") -> "in" to body.dropLast(2)
-            body.endsWith("ft") -> "ft" to body.dropLast(2)
-            body.endsWith("mm") -> "mm" to body.dropLast(2)
-            body.endsWith("m") -> "m" to body.dropLast(1)
-            else -> return null
+        feetInchesPattern.matchEntire(base)?.let { match ->
+            val feet = match.groupValues[1].toIntOrNull() ?: return null
+            val inches = match.groupValues[2].toIntOrNull() ?: return null
+            return feetInchesFrame(
+                raw = raw,
+                valueText = base.substring(1, base.length - 4),
+                unitText = "ftin",
+                feet = feet,
+                inches = inches,
+                fraction = fraction,
+                format = DistanceFormat.FEET_INCHES,
+            )
         }
-        val rawNumber = printedNumber.trimEnd()
-        // The inch layouts pack the two leading digits of a long value into one character;
-        // the other layouts never use that packing.
-        val number = if (unitText == "in") expandLeadingDigits(rawNumber) else rawNumber
-        if (number.isEmpty()) return null
 
-        return when (unitText) {
-            "ftin" -> {
-                val match = feetInchesPattern.matchEntire(number) ?: return null
-                val feet = match.groupValues[1].toIntOrNull() ?: return null
-                val inches = match.groupValues[2].toIntOrNull() ?: return null
-                feetInchesFrame(
-                    raw = raw,
-                    prefix = prefix,
-                    valueText = rawNumber,
-                    unitText = unitText,
-                    feet = feet,
-                    inches = inches,
-                    fractionText = fractionText,
-                    format = DistanceFormat.FEET_INCHES,
-                )
-            }
-
-            "in" -> when {
-                fractionText != null -> inchesFractionFrame(raw, prefix, rawNumber, number, fractionText)
-                number.contains('.') -> inchesDecimalFrame(raw, prefix, rawNumber, number)
-                else -> inchesWithoutFractionFrame(raw, prefix, rawNumber, number)
-            }
-
-            "ft" -> if (decimalPlaces(number) == 2) {
-                shiftedFrame(
-                    raw = raw,
-                    prefix = prefix,
-                    valueText = rawNumber,
-                    number = number,
-                    unitText = unitText,
-                    unit = DistanceUnit.FEET,
-                    format = DistanceFormat.FEET,
-                    shift = 1,
-                )
+        if (base.endsWith("in")) {
+            val rawNumber = base.substring(1, base.length - 2)
+            return if (fraction != null) {
+                inchesFractionFrame(raw, rawNumber, fraction)
             } else {
-                null
-            }
-
-            "mm" -> {
-                val value = number.toBigDecimalOrNull() ?: return null
-                plainFrame(
-                    raw = raw,
-                    prefix = prefix,
-                    valueText = rawNumber,
-                    number = number,
-                    unitText = unitText,
-                    unit = DistanceUnit.MILLIMETERS,
-                    format = DistanceFormat.UNKNOWN,
-                    value = value,
-                )
-            }
-
-            "m" -> when (decimalPlaces(number)) {
-                3 -> {
-                    val value = number.toBigDecimalOrNull() ?: return null
-                    plainFrame(
-                        raw = raw,
-                        prefix = prefix,
-                        valueText = rawNumber,
-                        number = number,
-                        unitText = unitText,
-                        unit = DistanceUnit.METERS,
-                        format = DistanceFormat.METERS,
-                        value = value,
-                    )
+                when {
+                    rawNumber.contains('.') -> inchesDecimalFrame(raw, rawNumber)
+                    else -> inchesWithoutFractionFrame(raw, rawNumber)
                 }
-
-                2 -> shiftedFrame(
-                    raw = raw,
-                    prefix = prefix,
-                    valueText = rawNumber,
-                    number = number,
-                    unitText = unitText,
-                    unit = DistanceUnit.METERS,
-                    format = DistanceFormat.METERS_SHIFTED,
-                    shift = 1,
-                )
-
-                else -> null
             }
-
-            else -> null
         }
+
+        if (fraction != null) return null
+
+        feetPattern.matchEntire(base)?.let { match ->
+            val number = "${match.groupValues[1]}.${match.groupValues[2]}"
+            return shiftedFrame(
+                raw = raw,
+                valueText = number,
+                number = number,
+                unitText = "ft",
+                unit = DistanceUnit.FEET,
+                format = DistanceFormat.FEET,
+                shift = 1,
+            )
+        }
+
+        metersThreeDecimalsPattern.matchEntire(base)?.let { match ->
+            val number = "${match.groupValues[1]}.${match.groupValues[2]}"
+            return plainFrame(
+                raw = raw,
+                valueText = number,
+                number = number,
+                unitText = "m",
+                unit = DistanceUnit.METERS,
+                format = DistanceFormat.METERS,
+            )
+        }
+
+        metersTwoDecimalsPattern.matchEntire(base)?.let { match ->
+            val number = "${match.groupValues[1]}.${match.groupValues[2]}"
+            return shiftedFrame(
+                raw = raw,
+                valueText = number,
+                number = number,
+                unitText = "m",
+                unit = DistanceUnit.METERS,
+                format = DistanceFormat.METERS_SHIFTED,
+                shift = 1,
+            )
+        }
+
+        return null
     }
 
     fun unitOf(text: String): DistanceUnit = when (text.lowercase()) {
@@ -216,33 +210,33 @@ object FrameCodec {
         "ft" -> DistanceUnit.FEET
         "ftin" -> DistanceUnit.FEET
         "in" -> DistanceUnit.INCHES
-        "mm" -> DistanceUnit.MILLIMETERS
         else -> DistanceUnit.UNKNOWN
     }
 
     private fun plainFrame(
         raw: String,
-        prefix: Char,
         valueText: String,
         number: String,
         unitText: String,
         unit: DistanceUnit,
         format: DistanceFormat,
-        value: BigDecimal,
-    ) = DistanceFrame(
-        raw = raw,
-        prefix = prefix,
-        format = format,
-        unit = unit,
-        unitText = unitText,
-        valueText = valueText,
-        normalizedValue = value.toDouble(),
-        normalizedText = number,
-    )
+    ): DistanceFrame? {
+        val value = number.toBigDecimalOrNull() ?: return null
+        if (!isWithinRange(value, unit)) return null
+        return DistanceFrame(
+            raw = raw,
+            prefix = 'D',
+            format = format,
+            unit = unit,
+            unitText = unitText,
+            valueText = valueText,
+            normalizedValue = value.toDouble(),
+            normalizedText = number,
+        )
+    }
 
     private fun shiftedFrame(
         raw: String,
-        prefix: Char,
         valueText: String,
         number: String,
         unitText: String,
@@ -252,9 +246,10 @@ object FrameCodec {
     ): DistanceFrame? {
         val value = number.toBigDecimalOrNull() ?: return null
         val normalized = value.movePointLeft(shift).stripTrailingZeros()
+        if (!isWithinRange(normalized, unit)) return null
         return DistanceFrame(
             raw = raw,
-            prefix = prefix,
+            prefix = 'D',
             format = format,
             unit = unit,
             unitText = unitText,
@@ -267,20 +262,20 @@ object FrameCodec {
     /** Decimal inches are printed as the value multiplied by 100 with one decimal. */
     private fun inchesDecimalFrame(
         raw: String,
-        prefix: Char,
-        valueText: String,
-        number: String,
+        rawNumber: String,
     ): DistanceFrame? {
-        if (decimalPlaces(number) != 1) return null
-        return shiftedFrame(
+        val number = parseDecimalInchesNumber(rawNumber) ?: return null
+        val normalized = number.movePointLeft(2).stripTrailingZeros()
+        if (!isWithinRange(normalized, DistanceUnit.INCHES)) return null
+        return DistanceFrame(
             raw = raw,
-            prefix = prefix,
-            valueText = valueText,
-            number = number,
-            unitText = "in",
-            unit = DistanceUnit.INCHES,
+            prefix = 'D',
             format = DistanceFormat.INCHES_DECIMAL,
-            shift = 2,
+            unit = DistanceUnit.INCHES,
+            unitText = "in",
+            valueText = rawNumber,
+            normalizedValue = normalized.toDouble(),
+            normalizedText = normalized.toPlainString(),
         )
     }
 
@@ -290,20 +285,17 @@ object FrameCodec {
      */
     private fun inchesWithoutFractionFrame(
         raw: String,
-        prefix: Char,
-        valueText: String,
-        number: String,
+        rawNumber: String,
     ): DistanceFrame? {
-        if (!number.all { it.isDigit() }) return null
-        val wholeText = if (number.length >= 4 && number.endsWith("000")) number.dropLast(3) else number
-        val whole = wholeText.toBigDecimalOrNull() ?: return null
+        val whole = parseFractionalInchesWhole(rawNumber, hasFraction = false) ?: return null
+        if (!isWithinRange(whole, DistanceUnit.INCHES)) return null
         return DistanceFrame(
             raw = raw,
-            prefix = prefix,
+            prefix = 'D',
             format = DistanceFormat.INCHES_FRACTION,
             unit = DistanceUnit.INCHES,
             unitText = "in",
-            valueText = valueText,
+            valueText = rawNumber,
             normalizedValue = whole.toDouble(),
             normalizedText = whole.toPlainString(),
         )
@@ -315,25 +307,22 @@ object FrameCodec {
      */
     private fun inchesFractionFrame(
         raw: String,
-        prefix: Char,
-        valueText: String,
-        number: String,
-        fractionText: String,
+        rawNumber: String,
+        fraction: Fraction,
     ): DistanceFrame? {
-        if (number.length < 4 || !number.all { it.isDigit() } || !number.endsWith("000")) {
-            return null
-        }
-        val whole = number.dropLast(3).toBigDecimalOrNull() ?: return null
-        val fraction = fractionValue(fractionText) ?: return null
-        val normalized = whole.add(fraction).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros()
+        val whole = parseFractionalInchesWhole(rawNumber, hasFraction = true) ?: return null
+        val normalized = whole.add(fraction.value)
+            .setScale(4, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+        if (!isWithinRange(normalized, DistanceUnit.INCHES)) return null
         return DistanceFrame(
             raw = raw,
-            prefix = prefix,
+            prefix = 'D',
             format = DistanceFormat.INCHES_FRACTION,
             unit = DistanceUnit.INCHES,
             unitText = "in",
-            valueText = valueText,
-            fractionText = fractionText,
+            valueText = rawNumber,
+            fractionText = fraction.text,
             normalizedValue = normalized.toDouble(),
             normalizedText = normalized.toPlainString(),
         )
@@ -341,55 +330,126 @@ object FrameCodec {
 
     private fun feetInchesFrame(
         raw: String,
-        prefix: Char,
         valueText: String,
         unitText: String,
         feet: Int,
         inches: Int,
-        fractionText: String?,
+        fraction: Fraction?,
         format: DistanceFormat,
     ): DistanceFrame? {
         if (inches !in 0..11) return null
-        val fraction = fractionValue(fractionText) ?: return null
-        val inchPart = BigDecimal(inches).add(fraction)
+        val inchPart = BigDecimal(inches).add(fraction?.value ?: BigDecimal.ZERO)
         val normalized = BigDecimal(feet)
             .add(inchPart.divide(BigDecimal(12), 6, RoundingMode.HALF_UP))
             .setScale(4, RoundingMode.HALF_UP)
             .stripTrailingZeros()
+        if (!isWithinRange(normalized, DistanceUnit.FEET)) return null
         return DistanceFrame(
             raw = raw,
-            prefix = prefix,
+            prefix = 'D',
             format = format,
             unit = DistanceUnit.FEET,
             unitText = unitText,
             valueText = valueText,
-            fractionText = fractionText,
+            fractionText = fraction?.text,
             normalizedValue = normalized.toDouble(),
             normalizedText = normalized.toPlainString(),
         )
     }
 
-    private fun fractionValue(text: String?): BigDecimal? {
-        if (text == null) return BigDecimal.ZERO
-        val parts = text.split('/')
-        if (parts.size != 2) return null
-        val numerator = parts[0].toIntOrNull() ?: return null
-        val denominator = parts[1].toIntOrNull() ?: return null
-        if (denominator == 0) return null
-        return BigDecimal(numerator).divide(BigDecimal(denominator), 4, RoundingMode.HALF_UP)
+    private data class Fraction(val text: String, val value: BigDecimal)
+
+    private fun parseFraction(match: MatchResult): Fraction? {
+        val numeratorText = match.groupValues[1]
+        val denominatorSpace = match.groupValues[2]
+        val denominatorText = match.groupValues[3]
+        if ((denominatorText.length == 1) != (denominatorSpace.length == 1)) return null
+        val numerator = numeratorText.toIntOrNull() ?: return null
+        val denominator = denominatorText.toIntOrNull() ?: return null
+        if (denominatorText != denominator.toString()) return null
+        if (denominator !in allowedDenominators) return null
+        if (numerator !in 1 until denominator) return null
+        if (greatestCommonDivisor(numerator, denominator) != 1) return null
+        val value = BigDecimal(numerator).divide(BigDecimal(denominator), 4, RoundingMode.HALF_UP)
+        return Fraction("$numerator/$denominator", value)
+    }
+
+    private fun greatestCommonDivisor(first: Int, second: Int): Int {
+        var a = first
+        var b = second
+        while (b != 0) {
+            val remainder = a % b
+            a = b
+            b = remainder
+        }
+        return a
     }
 
     /**
-     * The firmware packs the first two digits of a long value into one character: the
-     * character code is `'0' + firstTwoDigits`. So `:` is 10, `>` is 14, `?` is 15,
-     * `F` is 22, and `D>9000in    1/16` means 149 1/16 in. Normal digits are unchanged.
+     * The firmware packs the first two digits of a long inch value into one character:
+     * `code = '0' + firstTwoDigits`. Printable packed codes `:` through `~` are accepted; the
+     * decoded value still has to pass the range check. Normal leading digits stay unchanged.
      */
-    private fun expandLeadingDigits(text: String): String {
-        if (text.isEmpty()) return text
-        val packed = text[0].code - '0'.code
-        if (packed !in 10..99) return text
-        return packed.toString() + text.substring(1)
+    private fun expandLeadingDigits(text: String): Pair<String, Boolean>? {
+        if (text.isEmpty()) return null
+        val first = text[0]
+        if (first in '0'..'9') return text to false
+        if (first !in ':'..'~') return null
+        val packed = first.code - '0'.code
+        return packed.toString() + text.substring(1) to true
     }
 
-    private fun decimalPlaces(text: String): Int = text.substringAfter('.', "").length
+    private fun parseDecimalInchesNumber(rawNumber: String): BigDecimal? {
+        val (expanded, packed) = expandLeadingDigits(rawNumber) ?: return null
+        val parts = expanded.split('.')
+        if (parts.size != 2) return null
+        val integerPart = parts[0]
+        val fractionDigit = parts[1]
+        if (fractionDigit.length != 1 || fractionDigit[0] !in '0'..'9') return null
+        if (packed) {
+            if (integerPart.length !in 5..6 || integerPart[0] !in '1'..'9') return null
+        } else if (!isPlainUnsignedInteger(integerPart, maxDigits = 4)) {
+            return null
+        }
+        if (!integerPart.all { it in '0'..'9' }) return null
+        return BigDecimal("$integerPart.$fractionDigit")
+    }
+
+    private fun parseFractionalInchesWhole(rawNumber: String, hasFraction: Boolean): BigDecimal? {
+        if (rawNumber.isEmpty() || rawNumber.any { it !in '0'..'9' && it !in ':'..'~' }) return null
+        val (expanded, packed) = expandLeadingDigits(rawNumber) ?: return null
+        if (!expanded.all { it in '0'..'9' }) return null
+        val wholeText = if (hasFraction) {
+            if (packed && expanded.length < 6) return null
+            if (!packed && expanded.length !in 4..5) return null
+            if (!expanded.endsWith("000")) return null
+            expanded.dropLast(3)
+        } else {
+            if (packed && expanded.length < 6) return null
+            if (expanded.length >= 4 && expanded.endsWith("000")) expanded.dropLast(3) else expanded
+        }
+        if (!isPlainUnsignedInteger(wholeText, maxDigits = 7)) return null
+        return wholeText.toBigDecimalOrNull()
+    }
+
+    private fun isPlainUnsignedInteger(text: String, maxDigits: Int): Boolean {
+        if (text == "0") return true
+        if (text.isEmpty() || text.length > maxDigits) return false
+        if (text[0] !in '1'..'9') return false
+        return text.all { it in '0'..'9' }
+    }
+
+    private fun isWithinRange(value: BigDecimal, unit: DistanceUnit): Boolean {
+        if (value.signum() < 0) return false
+        val factor = when (unit) {
+            DistanceUnit.METERS -> metersToMillimeters
+            DistanceUnit.FEET -> feetToMillimeters
+            DistanceUnit.INCHES -> inchesToMillimeters
+            DistanceUnit.MILLIMETERS -> BigDecimal.ONE
+            DistanceUnit.UNKNOWN -> return false
+        }
+        val millimeters = value.multiply(factor)
+        return millimeters >= MIN_DISTANCE_MILLIMETERS &&
+            millimeters <= MAX_DISTANCE_MILLIMETERS
+    }
 }

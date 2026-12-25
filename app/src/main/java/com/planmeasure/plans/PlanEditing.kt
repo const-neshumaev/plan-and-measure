@@ -554,8 +554,10 @@ object PlanEditing {
         val firstValue = value.multiply(ratio).setScale(0, RoundingMode.HALF_UP)
         val secondValue = value.subtract(firstValue)
         if (firstValue.signum() <= 0 || secondValue.signum() <= 0) return null to null
-        return dimension.copy(valueMm = Length.canonical(firstValue)) to
-            dimension.copy(valueMm = Length.canonical(secondValue))
+        val firstCanonical = Length.canonical(firstValue) ?: return null to null
+        val secondCanonical = Length.canonical(secondValue) ?: return null to null
+        return dimension.copy(valueMm = firstCanonical) to
+            dimension.copy(valueMm = secondCanonical)
     }
 
     private data class SplitOutcome(
@@ -818,9 +820,10 @@ object PlanEditing {
         if (first == null || second == null) return null
         val firstValue = first.valueMm.toBigDecimalOrNull() ?: return null
         val secondValue = second.valueMm.toBigDecimalOrNull() ?: return null
+        val mergedValue = Length.canonical(firstValue + secondValue) ?: return null
         val newer = if (second.updatedAt > first.updatedAt) second else first
         return PlanDimension(
-            valueMm = Length.canonical(firstValue + secondValue),
+            valueMm = mergedValue,
             source = newer.source,
             updatedAt = maxOf(first.updatedAt, second.updatedAt),
         )

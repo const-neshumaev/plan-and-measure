@@ -268,7 +268,9 @@ fun PlanEditorScreen(
     // derived from the document, never stored (ADR 0012).
     val unitLabel = stringResource(plan.unit.labelRes())
     fun formatLength(millimeters: Double): String {
-        val text = Length.format(Length.canonical(BigDecimal.valueOf(millimeters)), plan.unit)
+        if (!millimeters.isFinite()) return ""
+        val canonical = Length.canonical(BigDecimal.valueOf(millimeters)) ?: return ""
+        val text = Length.format(canonical, plan.unit)
         return "$text $unitLabel"
     }
 

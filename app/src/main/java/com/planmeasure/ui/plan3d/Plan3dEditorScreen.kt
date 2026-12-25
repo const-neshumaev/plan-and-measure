@@ -238,10 +238,9 @@ fun Plan3dEditorScreen(
     }
     val unitLabel = stringResource(plan.unit.labelRes())
     fun formatLength(millimeters: Double): String {
-        val value = Length.format(
-            Length.canonical(java.math.BigDecimal.valueOf(millimeters)),
-            plan.unit,
-        )
+        if (!millimeters.isFinite()) return ""
+        val canonical = Length.canonical(java.math.BigDecimal.valueOf(millimeters)) ?: return ""
+        val value = Length.format(canonical, plan.unit)
         return "$value $unitLabel"
     }
     val baseDeviation = selectedBaseEdge

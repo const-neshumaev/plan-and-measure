@@ -25,7 +25,9 @@ class LengthInputTest {
         assertEquals("12.34", LengthInput.filter("12.3.4", LengthUnit.METERS))
         assertEquals("1,2", LengthInput.filter("1,2345", LengthUnit.CENTIMETERS))
         assertEquals("0.5", LengthInput.filter(".5", LengthUnit.METERS))
-        assertEquals("123456", LengthInput.filter("1234567", LengthUnit.METERS))
+        assertEquals("1234", LengthInput.filter("1234567", LengthUnit.METERS))
+        assertEquals("1234567", LengthInput.filter("12345678", LengthUnit.MILLIMETERS))
+        assertEquals("12345", LengthInput.filter("123456", LengthUnit.INCHES))
     }
 
     @Test
@@ -83,5 +85,23 @@ class LengthInputTest {
         assertNull(LengthInput.normalize("1234567", LengthUnit.METERS))
         assertNull(LengthInput.normalize("1,234,5", LengthUnit.METERS))
         assertNull(LengthInput.normalize("width", LengthUnit.METERS))
+    }
+
+    @Test
+    fun enforcesOneKilometerLimit() {
+        assertEquals("1000000", LengthInput.normalize("1000", LengthUnit.METERS))
+        assertEquals("1000000", LengthInput.normalize("1000.000", LengthUnit.METERS))
+        assertNull(LengthInput.normalize("1000.001", LengthUnit.METERS))
+        assertEquals("1000000", LengthInput.normalize("100000", LengthUnit.CENTIMETERS))
+        assertNull(LengthInput.normalize("100000.1", LengthUnit.CENTIMETERS))
+        assertEquals("1000000", LengthInput.normalize("1000000", LengthUnit.MILLIMETERS))
+        assertNull(LengthInput.normalize("1000000.1", LengthUnit.MILLIMETERS))
+        assertEquals("999999.97104", LengthInput.normalize("3280.8398", LengthUnit.FEET))
+        assertNull(LengthInput.normalize("3280.8399", LengthUnit.FEET))
+        assertEquals("999999.99898", LengthInput.normalize("39370.0787", LengthUnit.INCHES))
+        assertNull(LengthInput.normalize("39370.0788", LengthUnit.INCHES))
+
+        assertEquals("1000000", LengthInput.normalizeNonNegative("1000", LengthUnit.METERS))
+        assertNull(LengthInput.normalizeNonNegative("1000.001", LengthUnit.METERS))
     }
 }

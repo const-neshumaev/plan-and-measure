@@ -14,7 +14,7 @@ import com.planmeasure.settings.LastLengthUnitStorage
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthInput
 import com.planmeasure.units.LengthUnit
-import com.planmeasure.units.toCanonicalMillimeters
+import com.planmeasure.units.toPositiveCanonicalMillimeters
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -243,15 +243,16 @@ class SurveyViewModel(app: Application) : AndroidViewModel(app) {
      * Writes a decoded rangefinder reading into the dimension of [segmentId].
      *
      * The caller passes only the line whose card is open, so readings never land on a wall the user
-     * is not looking at. Returns `true` when the reading is a valid value, so the screen can close
-     * the card even when the same value was already there.
+     * is not looking at. Invalid frames and zero readings are dropped. Returns `true` when the
+     * reading is a valid value, so the screen can close the card even when the same value was
+     * already there.
      */
     fun onRangefinderFrame(
         segmentId: String,
         frame: DistanceFrame,
         commentText: String,
     ): Boolean {
-        val valueMm = frame.toCanonicalMillimeters() ?: return false
+        val valueMm = frame.toPositiveCanonicalMillimeters() ?: return false
         applyDimension(segmentId, valueMm, MeasurementSource.RANGFINDER, commentText)
         return true
     }

@@ -12,26 +12,29 @@ import java.math.BigDecimal
  */
 object LengthInput {
 
-    private const val MAX_INTEGER_DIGITS = 6
+    /** Upper bound of a manually entered length in canonical millimeters. */
+    val MAX_MILLIMETERS: BigDecimal = BigDecimal("1000000")
 
+    private const val MAX_INTEGER_DIGITS = 7
     private val pattern = Regex("^\\d{1,$MAX_INTEGER_DIGITS}([.,]\\d{0,4})?$")
 
     /**
      * Removes characters that cannot be part of a length in [unit].
      *
      * The input field is masked instead of showing an error: letters and extra separators never
-     * appear, the integer part is capped at [MAX_INTEGER_DIGITS] digits, and the fraction is capped
-     * at the precision the unit displays. A separator typed first gets a leading zero so that `.5`
-     * does not turn into `5`.
+     * appear, the integer part is capped at the digits needed for 1 km in [unit], and the fraction
+     * is capped at the precision the unit displays. A separator typed first gets a leading zero so
+     * that `.5` does not turn into `5`.
      */
     fun filter(raw: String, unit: LengthUnit): String {
         val result = StringBuilder()
+        val maxIntegerDigits = maxIntegerDigits(unit)
         var integerDigits = 0
         var fractionDigits = 0
         var hasSeparator = false
         for (char in raw) {
             when {
-                char in '0'..'9' && !hasSeparator && integerDigits < MAX_INTEGER_DIGITS -> {
+                char in '0'..'9' && !hasSeparator && integerDigits < maxIntegerDigits -> {
                     result.append(char)
                     integerDigits++
                 }
@@ -67,7 +70,9 @@ object LengthInput {
         val value = runCatching { BigDecimal(number) }.getOrNull() ?: return null
         if (value.signum() < 0) return null
         if (value.stripTrailingZeros().scale() > unit.displayDecimals) return null
-        return Length.toMillimeters(value, unit)
+        val millimeters = value.multiply(unit.millimeters)
+        if (millimeters > MAX_MILLIMETERS) return null
+        return Length.canonical(millimeters)
     }
 
     /**
@@ -82,6 +87,11 @@ object LengthInput {
         val value = runCatching { BigDecimal(number) }.getOrNull() ?: return null
         if (value.signum() <= 0) return null
         if (value.stripTrailingZeros().scale() > unit.displayDecimals) return null
-        return Length.toMillimeters(value, unit)
+        val millimeters = value.multiply(unit.millimeters)
+        if (millimeters > MAX_MILLIMETERS) return null
+        return Length.canonical(millimeters)
     }
+
+    private fun maxIntegerDigits(unit: LengthUnit): Int =
+        MAX_MILLIMETERS.divideToIntegralValue(unit.millimeters).toBigInteger().toString().length
 }

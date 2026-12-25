@@ -630,10 +630,8 @@ private fun areaText(
 @Composable
 private fun lengthText(document: Plan3dDocument, millimeters: Double): String {
     if (!millimeters.isFinite()) return ""
-    val value = Length.format(
-        Length.canonical(BigDecimal.valueOf(millimeters)),
-        document.unit,
-    )
+    val canonical = Length.canonical(BigDecimal.valueOf(millimeters)) ?: return ""
+    val value = Length.format(canonical, document.unit)
     return "$value ${stringResource(document.unit.labelRes())}"
 }
 
