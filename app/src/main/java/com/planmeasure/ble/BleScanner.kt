@@ -107,7 +107,8 @@ class BleScanner(context: Context) {
             address = device.address,
             // BluetoothDevice.getName() is often null right after discovery while the
             // complete local name sits in the advertising payload, so prefer the record.
-            name = record?.deviceName ?: BleUtils.safeName(device),
+            name = record?.deviceName?.takeIf { it.isNotBlank() }
+                ?: BleUtils.safeName(device)?.takeIf { it.isNotBlank() },
             rssi = rssi,
             serviceUuids = services,
             manufacturer = manufacturer?.takeIf { it.isNotEmpty() },

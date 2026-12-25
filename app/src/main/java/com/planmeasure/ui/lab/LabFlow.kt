@@ -60,6 +60,8 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
     var showExperimentExit by remember { mutableStateOf(false) }
     var showResultExit by remember { mutableStateOf(false) }
     var exitAfterSave by remember { mutableStateOf(false) }
+    var rawWarningAccepted by remember { mutableStateOf(false) }
+    var pendingRawAction by remember { mutableStateOf<ReportAction?>(null) }
 
     val saveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
@@ -98,6 +100,13 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
         }
     }
 
+    LaunchedEffect(screen) {
+        if (screen != LabScreen.Result) {
+            rawWarningAccepted = false
+            pendingRawAction = null
+        }
+    }
+
     fun save(report: ResearchResult) {
         exitAfterSave = false
         saveLauncher.launch(report.fileName)
@@ -124,6 +133,22 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
                 context.getString(R.string.lab_result_share_failed),
                 Toast.LENGTH_LONG,
             ).show()
+        }
+    }
+
+    fun performReportAction(action: ReportAction, report: ResearchResult) {
+        when (action) {
+            ReportAction.Save -> save(report)
+            ReportAction.SaveAndLeave -> saveAndLeave(report)
+            ReportAction.Share -> share(report)
+        }
+    }
+
+    fun requestReportAction(action: ReportAction, report: ResearchResult) {
+        if (!report.hasRawTraffic || rawWarningAccepted) {
+            performReportAction(action, report)
+        } else {
+            pendingRawAction = action
         }
     }
 
@@ -218,8 +243,8 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
                     } else {
                         ResearchResultScreen(
                             result = report,
-                            onShare = { share(report) },
-                            onSave = { save(report) },
+                            onShare = { requestReportAction(ReportAction.Share, report) },
+                            onSave = { requestReportAction(ReportAction.Save, report) },
                             onDone = { goBack() },
                         )
                     }
@@ -282,7 +307,12 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { saveAndLeave(report) }) {
+                TextButton(
+                    onClick = {
+                        showResultExit = false
+                        requestReportAction(ReportAction.SaveAndLeave, report)
+                    },
+                ) {
                     Text(stringResource(R.string.lab_result_discard_save))
                 }
             },
@@ -293,4 +323,39 @@ fun LabFlow(viewModel: LabViewModel, onExit: () -> Unit) {
             },
         )
     }
+
+    val pendingRaw = pendingRawAction
+    if (pendingRaw != null && report != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRawAction = null },
+            title = {
+                Text(stringResource(R.string.lab_report_raw_warning_title))
+            },
+            text = {
+                Text(stringResource(R.string.lab_report_raw_warning_text))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRawAction = null
+                        rawWarningAccepted = true
+                        performReportAction(pendingRaw, report)
+                    },
+                ) {
+                    Text(stringResource(R.string.lab_report_raw_warning_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRawAction = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+private enum class ReportAction {
+    Save,
+    SaveAndLeave,
+    Share,
 }

@@ -65,10 +65,11 @@ class BleGattClient(
     private var activeOp: GattOp = GattOp.NONE
     private var activeCallback: BluetoothGattCallback? = null
 
-    suspend fun connect(device: BluetoothDevice): Boolean {
+    suspend fun connect(device: BluetoothDevice, fallbackName: String? = null): Boolean {
         closeCurrent()
 
-        val name = BleUtils.safeName(device)
+        val name = fallbackName?.takeIf { it.isNotBlank() }
+            ?: BleUtils.safeName(device)?.takeIf { it.isNotBlank() }
         log.add(LogKind.SYSTEM, "CONNECT", "Connecting to ${name ?: "unknown"}")
 
         val deferred = CompletableDeferred<Boolean>()
@@ -134,6 +135,28 @@ class BleGattClient(
         val current = gatt ?: return false
         val result = runOp(GattOp.SERVICES) { current.discoverServices() }
         return result as? Boolean ?: false
+    }
+
+    /**
+     * Fills a missing connected-device name from the standard GAP Device Name characteristic.
+     *
+     * A name seen in the scan result is passed to [connect] already; this fallback is used only
+     * when both the scan and Bluetooth cache had no name.
+     */
+    suspend fun resolveDeviceName(): String? {
+        _state.value.deviceName?.takeIf { it.isNotBlank() }?.let { return it }
+        val readable = _state.value.allCharacteristics.any {
+            it.uuid == BleUuids.DEVICE_NAME && it.canRead
+        }
+        if (!readable) return null
+        val value = readCharacteristic(BleUuids.DEVICE_NAME) ?: return null
+        val name = String(value, Charsets.UTF_8)
+            .trim { it == '\u0000' || it.isWhitespace() }
+            .take(MAX_DEVICE_NAME_LENGTH)
+            .takeIf { it.isNotBlank() }
+            ?: return null
+        _state.update { it.copy(deviceName = name) }
+        return name
     }
 
     /**
@@ -237,6 +260,7 @@ class BleGattClient(
             BleUuids.label(chUuid),
             "TX ${value.size} byte(s), ${if (withResponse) "with response" else "without response"}",
             value,
+            characteristicUuid = chUuid,
         )
 
         val result = runOp(GattOp.WRITE, awaitCallback = withResponse) {
@@ -546,6 +570,7 @@ class BleGattClient(
             BleUuids.label(characteristic.uuid),
             if (ok) "RX ${value.size} byte(s)" else "Read failed, status=$status",
             if (ok) value else null,
+            characteristicUuid = characteristic.uuid,
         )
         completeOp(GattOp.READ, if (ok) value else null)
     }
@@ -576,6 +601,7 @@ class BleGattClient(
             BleUuids.label(characteristic.uuid),
             message,
             value,
+            characteristicUuid = characteristic.uuid,
         )
     }
 
@@ -719,5 +745,6 @@ class BleGattClient(
     private companion object {
         const val CONNECT_TIMEOUT_MS = 20_000L
         const val OP_TIMEOUT_MS = 10_000L
+        const val MAX_DEVICE_NAME_LENGTH = 248
     }
 }

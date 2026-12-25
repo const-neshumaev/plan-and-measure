@@ -67,6 +67,22 @@ class ResearchModelsTest {
     }
 
     @Test
+    fun reportLineRedactsMacAddresses() {
+        val line = ResearchStepAnswer(
+            stepId = "comment",
+            status = ResearchStepStatus.OBSERVED,
+            value = "AA:BB:CC:DD:EE:FF",
+            unit = "m",
+            comment = "seen 11-22-33-44-55-66",
+        ).toReportLine()
+
+        assertEquals(
+            "# step: comment status=observed value=<device> unit=m comment=seen <device>",
+            line,
+        )
+    }
+
+    @Test
     fun experimentTracksCurrentStepAndCompletion() {
         val scenario = ResearchScenario(
             id = "test",

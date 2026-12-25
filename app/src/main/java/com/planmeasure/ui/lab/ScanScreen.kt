@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -41,6 +42,7 @@ import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.ble.BleUuids
 import com.planmeasure.ble.ScanItem
+import com.planmeasure.ble.looksLikeRangefinder
 import com.planmeasure.research.ResearchMode
 import com.planmeasure.research.ResearchScenario
 import com.planmeasure.research.ResearchScenarios
@@ -52,6 +54,7 @@ fun ScanScreen(viewModel: LabViewModel) {
     val scanning by viewModel.scanning.collectAsState()
     val connectingAddress by viewModel.connectingAddress.collectAsState()
     val requestMtuOnConnect by viewModel.requestMtuOnConnect.collectAsState()
+    val gattState by viewModel.gattState.collectAsState()
 
     var modeName by rememberSaveable { mutableStateOf(ResearchMode.Scenario.name) }
     val mode = ResearchMode.valueOf(modeName)
@@ -72,6 +75,19 @@ fun ScanScreen(viewModel: LabViewModel) {
             scenario = scenario,
             onScenario = { scenarioId = it },
         )
+
+        if (gattState.connected) {
+            ConnectedDeviceCard(
+                name = gattState.deviceName,
+                address = gattState.deviceAddress,
+                onStart = {
+                    viewModel.startExperimentWithConnectedDevice(
+                        mode = mode,
+                        scenarioId = if (mode == ResearchMode.Scenario) scenario.id else null,
+                    )
+                },
+            )
+        }
 
         BleAvailabilityGate {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,6 +159,52 @@ fun ScanScreen(viewModel: LabViewModel) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedDeviceCard(
+    name: String?,
+    address: String?,
+    onStart: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.lab_connected_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = name ?: stringResource(R.string.device_unknown),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            address?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Text(
+                text = stringResource(R.string.lab_connected_hint),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.lab_connected_start))
             }
         }
     }
@@ -250,18 +312,35 @@ private fun DeviceCard(
     connecting: Boolean,
     onStart: () -> Unit,
 ) {
+    val rangefinder = item.looksLikeRangefinder()
     val rssiText = stringResource(
         if (item.connectable) R.string.scan_rssi else R.string.scan_rssi_not_connectable,
         item.rssi,
     )
 
-    Card(Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = if (rangefinder) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        } else {
+            CardDefaults.cardColors()
+        },
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
+                    if (rangefinder) {
+                        Text(
+                            text = stringResource(R.string.connect_section_rangefinder),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                     Text(
                         text = item.name ?: stringResource(R.string.scan_unnamed),
                         style = MaterialTheme.typography.titleSmall,

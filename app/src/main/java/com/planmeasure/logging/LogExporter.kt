@@ -14,8 +14,9 @@ data class ResearchReportData(
  *
  * The report keeps the metadata as `#` comments, the GATT tree as comments, the scenario
  * answers as `# step:` lines and the traffic as a CSV table. One file is enough to attach
- * to an email and to parse with an agent; no MAC addresses or other nearby devices are
- * present because they are filtered before they reach the log (ADR 0052).
+ * to an email and to parse with an agent. All text fields pass through [LogSanitizer];
+ * raw values of known identifying characteristics are omitted by [ReportRawDataPolicy]
+ * (ADR 0052, 0056).
  */
 object LogExporter {
 
@@ -25,7 +26,8 @@ object LogExporter {
         val out = StringBuilder()
         out.append("# Plan & Measure BLE Lab - research session\n")
         for ((key, value) in data.metadata) {
-            out.append("# ").append(key).append(": ").append(oneLine(value)).append('\n')
+            out.append("# ").append(reportText(key)).append(": ")
+                .append(reportText(value)).append('\n')
         }
         if (data.droppedEntries > 0) {
             out.append("# WARNING: buffer overflowed; oldest ")
@@ -38,13 +40,15 @@ object LogExporter {
             out.append("# no services discovered\n")
         } else {
             for (line in data.gattDump.lineSequence()) {
-                if (line.isNotBlank()) out.append("# ").append(line).append('\n')
+                if (line.isNotBlank()) {
+                    out.append("# ").append(reportText(line)).append('\n')
+                }
             }
         }
 
         if (data.steps.isNotEmpty()) {
             out.append("#\n# STEPS\n")
-            for (line in data.steps) out.append(oneLine(line)).append('\n')
+            for (line in data.steps) out.append(reportText(line)).append('\n')
         }
 
         out.append("#\n# LOG\n")
@@ -55,17 +59,23 @@ object LogExporter {
 
     private fun appendRows(out: StringBuilder, entries: List<LogEntry>) {
         for (entry in entries) {
+            val omitRaw = !entry.hex.isNullOrEmpty() &&
+                ReportRawDataPolicy.omitsRawValue(entry.characteristicUuid)
+            val hex = if (omitRaw) ReportRawDataPolicy.OMITTED_RAW else entry.hex.orEmpty()
+            val ascii = if (omitRaw) ReportRawDataPolicy.OMITTED_RAW else entry.ascii.orEmpty()
             out.append(entry.seq).append(',')
-            out.append(escape(entry.clock)).append(',')
+            out.append(escape(reportText(entry.clock))).append(',')
             out.append(entry.elapsedMs).append(',')
             out.append(entry.kind.name).append(',')
-            out.append(escape(entry.source)).append(',')
-            out.append(escape(entry.message)).append(',')
+            out.append(escape(reportText(entry.source))).append(',')
+            out.append(escape(reportText(entry.message))).append(',')
             out.append(entry.size).append(',')
-            out.append(escape(entry.hex.orEmpty())).append(',')
-            out.append(escape(entry.ascii.orEmpty())).append('\n')
+            out.append(escape(hex)).append(',')
+            out.append(escape(ascii)).append('\n')
         }
     }
+
+    private fun reportText(value: String): String = oneLine(LogSanitizer.redact(value))
 
     private fun oneLine(value: String): String =
         value.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')

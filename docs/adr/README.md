@@ -78,7 +78,8 @@ ADR не нужен для багфиксов, переименований, л�
 | [0049](0049-measure-only-measured-plan3d-opening-sides.md) | Различать измеренные и неизмеренные стороны проёма 3D-плана | Accepted | 2026-12-09 |
 | [0050](0050-attach-plan3d-bindings-to-opening-corner.md) | Вести привязки проёма 3D-плана прямо к его нижнему углу | Accepted | 2026-12-09 |
 | [0051](0051-export-plan3d-per-wall-sheets.md) | Печатать 3D-план обзором и отдельными листами стен | Accepted | 2026-12-10 |
-| [0052](0052-research-logs-are-explicit-experiment-sessions.md) | Делать журнал исследования явной сессией эксперимента | Accepted | 2026-12-11 |
+| [0052](0052-research-logs-are-explicit-experiment-sessions.md) | Делать журнал исследования явной сессией эксперимента | Accepted — содержимое отчёта уточнено 0056 | 2026-12-11 |
 | [0053](0053-identify-measurement-protocol-by-device-profile.md) | Определять протокол измерений по профилю устройства | Accepted | 2026-12-12 |
 | [0054](0054-strict-frame-validation-and-bounded-lengths.md) | Жёстко валидировать кадры и ограничивать длины | Accepted | 2026-12-25 |
 | [0055](0055-untrusted-ble-input-and-scoped-subscriptions.md) | Считать BLE-показания недоверенным вводом и ограничить подписки обычной сессии | Accepted | 2026-12-25 |
+| [0056](0056-ble-lab-report-raw-data-policy.md) | Ограничивать сырые данные в отчёте BLE Lab по характеристикам | Accepted | 2026-12-25 |

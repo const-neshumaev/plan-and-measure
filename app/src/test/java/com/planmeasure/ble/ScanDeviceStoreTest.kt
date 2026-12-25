@@ -25,6 +25,68 @@ class ScanDeviceStoreTest {
     }
 
     @Test
+    fun keepsNameAndAdvertisingDataWhenLaterPacketIsSparse() {
+        val service = BleUuids.RANGEFINDER_SERVICE
+        val store = ScanDeviceStore(maxDevices = 3, staleAfterMs = 20_000L)
+        store.put(
+            item(
+                "A",
+                rssi = -70,
+                name = "Sniper 80",
+                serviceUuids = listOf(service),
+                manufacturer = "0x1234=AA BB",
+            ),
+            nowMs = 0L,
+        )
+
+        store.put(
+            item(
+                "A",
+                rssi = -55,
+                name = null,
+                manufacturer = null,
+            ),
+            nowMs = 1_000L,
+        )
+
+        val merged = store.items().single()
+        assertEquals("Sniper 80", merged.name)
+        assertEquals(listOf(service), merged.serviceUuids)
+        assertEquals("0x1234=AA BB", merged.manufacturer)
+        assertEquals(-55, merged.rssi)
+    }
+
+    @Test
+    fun mergesServiceUuidsAndAcceptsNewerName() {
+        val firstService = UUID.fromString("0000ffe0-0000-1000-8000-00805f9b34fb")
+        val secondService = BleUuids.RANGEFINDER_SERVICE
+        val store = ScanDeviceStore(maxDevices = 3, staleAfterMs = 20_000L)
+        store.put(
+            item("A", name = "Old name", serviceUuids = listOf(firstService)),
+            nowMs = 0L,
+        )
+
+        store.put(
+            item("A", name = "Sniper 80", serviceUuids = listOf(secondService)),
+            nowMs = 1_000L,
+        )
+
+        val merged = store.items().single()
+        assertEquals("Sniper 80", merged.name)
+        assertEquals(listOf(firstService, secondService), merged.serviceUuids)
+    }
+
+    @Test
+    fun shortenedNameDoesNotReplaceCompleteName() {
+        val store = ScanDeviceStore(maxDevices = 3, staleAfterMs = 20_000L)
+        store.put(item("A", name = "Sniper 80"), nowMs = 0L)
+
+        store.put(item("A", name = "Sniper"), nowMs = 1_000L)
+
+        assertEquals("Sniper 80", store.items().single().name)
+    }
+
+    @Test
     fun dropsDevicesNotSeenForStaleTimeout() {
         val store = ScanDeviceStore(maxDevices = 3, staleAfterMs = 20_000L)
         store.put(item("A"), nowMs = 0L)
@@ -144,14 +206,15 @@ class ScanDeviceStoreTest {
     private fun item(
         address: String,
         rssi: Int = -70,
-        name: String = "TV",
+        name: String? = "TV",
         serviceUuids: List<UUID> = emptyList(),
+        manufacturer: String? = null,
     ): ScanItem = ScanItem(
         address = address,
         name = name,
         rssi = rssi,
         serviceUuids = serviceUuids,
-        manufacturer = null,
+        manufacturer = manufacturer,
         raw = null,
         connectable = true,
     )

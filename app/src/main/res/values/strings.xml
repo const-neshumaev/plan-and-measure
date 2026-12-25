@@ -439,7 +439,10 @@
     <string name="lab_mode_free">Free experiment</string>
     <string name="lab_mode_free_details">You interact with the device and add markers yourself.</string>
     <string name="lab_scenario">Scenario</string>
-    <string name="lab_privacy_note">Recording starts only when you start an experiment and stops when you finish it. Nothing is written before or after, and neither MAC addresses nor other nearby devices are recorded.</string>
+    <string name="lab_privacy_note">Recording runs only during an explicit experiment; nothing is written before or after. Nearby devices and MAC addresses in metadata, the GATT tree, steps and log messages are excluded. Raw hex/ASCII traffic may contain device identifiers; raw Serial Number and System ID values are omitted.</string>
+    <string name="lab_connected_title">Device already connected</string>
+    <string name="lab_connected_hint">The experiment will start with a fresh connection so the report includes the whole handshake.</string>
+    <string name="lab_connected_start">Start with this device</string>
     <string name="lab_start">Start</string>
     <string name="lab_finish">Finish</string>
     <string name="lab_experiment_title">Experiment</string>
@@ -501,7 +504,10 @@
     <string name="lab_result_discard_save">Save and leave</string>
     <string name="lab_result_discard_leave">Leave</string>
     <string name="lab_result_discard_stay">Stay</string>
-    <string name="lab_result_details">The report contains the exchange with the selected device, app and phone details, and your notes. MAC addresses are not included.</string>
+    <string name="lab_result_details">The report contains the exchange with the selected device, app and phone details, and your notes. MAC addresses in metadata, the GATT tree, steps and log messages are redacted. Raw hex/ASCII traffic of other characteristics may contain identifiers returned by the device, such as a serial number or MAC address; raw values of Serial Number and System ID are omitted.</string>
+    <string name="lab_report_raw_warning_title">Raw bytes in report</string>
+    <string name="lab_report_raw_warning_text">The report includes raw hex/ASCII traffic from characteristics other than Serial Number and System ID. It may contain identifiers returned by the device, such as a serial number or MAC address.</string>
+    <string name="lab_report_raw_warning_continue">Continue</string>
     <string name="lab_share_subject">Plan &amp; Measure BLE lab session</string>
 
     <!-- BLE Lab: scenarios -->
