@@ -59,6 +59,9 @@
     <string name="connect_reconnect_cancel">Отменить</string>
     <string name="connect_done">Готово</string>
     <string name="connect_disconnect">Отключить</string>
+    <string name="connect_saved_device">Сохранённый дальномер: %1$s</string>
+    <string name="connect_forget_device">Забыть устройство</string>
+    <string name="connect_device_forgotten">Устройство забыто</string>
 
     <!-- Sections -->
     <string name="section_measurements">Измерения</string>

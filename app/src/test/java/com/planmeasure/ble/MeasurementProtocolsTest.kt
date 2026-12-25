@@ -79,20 +79,110 @@ class MeasurementProtocolsTest {
         assertEquals("second", decoded!!.protocol.id)
     }
 
+    @Test
+    fun selectedProtocolSubscribesOnlyToItsMeasurementCharacteristic() {
+        val state = GattState(
+            connected = true,
+            services = listOf(
+                GattServiceInfo(
+                    uuid = BleUuids.RANGEFINDER_SERVICE,
+                    characteristics = listOf(
+                        characteristic(BleUuids.MEASUREMENT_CHARACTERISTIC, PROPERTY_NOTIFY),
+                        characteristic(UUID.randomUUID(), PROPERTY_NOTIFY),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(BleUuids.MEASUREMENT_CHARACTERISTIC),
+            MeasurementProtocols.measurementSubscriptionCharacteristics(
+                state = state,
+                selectedProtocolId = CbbbAsciiProtocol.id,
+            ),
+        )
+    }
+
+    @Test
+    fun ambiguousProfileSubscribesOnlyToCandidateMeasurementCharacteristics() {
+        val shared = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        val unrelated = UUID.randomUUID()
+        val readOnly = UUID.randomUUID()
+        val protocols = listOf(
+            FakeProtocol("first", shared, accepts = true),
+            FakeProtocol("second", second, accepts = true),
+            FakeProtocol("read-only", readOnly, accepts = true),
+        )
+        val characteristics = listOf(
+            characteristic(shared, PROPERTY_NOTIFY),
+            characteristic(unrelated, PROPERTY_NOTIFY),
+            characteristic(readOnly, PROPERTY_READ),
+            characteristic(second, PROPERTY_INDICATE),
+            characteristic(shared, PROPERTY_NOTIFY),
+        )
+
+        assertEquals(
+            listOf(shared, second),
+            subscriptionCharacteristics(characteristics, protocols),
+        )
+    }
+
+    @Test
+    fun candidateProfileWithoutSelectedProtocolSubscribesOnlyToMeasurements() {
+        val extraNotify = UUID.randomUUID()
+        val state = GattState(
+            connected = true,
+            services = listOf(
+                GattServiceInfo(
+                    uuid = BleUuids.RANGEFINDER_SERVICE,
+                    characteristics = listOf(
+                        characteristic(BleUuids.MEASUREMENT_CHARACTERISTIC, PROPERTY_NOTIFY),
+                        characteristic(extraNotify, PROPERTY_NOTIFY),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(BleUuids.MEASUREMENT_CHARACTERISTIC),
+            MeasurementProtocols.measurementSubscriptionCharacteristics(
+                state = state,
+                selectedProtocolId = null,
+            ),
+        )
+    }
+
+    @Test
+    fun unknownSelectedProtocolHasNoSubscriptions() {
+        val state = state(
+            service = BleUuids.RANGEFINDER_SERVICE,
+            characteristic = BleUuids.MEASUREMENT_CHARACTERISTIC,
+            properties = PROPERTY_NOTIFY,
+        )
+
+        assertTrue(
+            MeasurementProtocols.measurementSubscriptionCharacteristics(
+                state = state,
+                selectedProtocolId = "unknown",
+            ).isEmpty(),
+        )
+    }
+
     private fun state(service: UUID, characteristic: UUID, properties: Int): GattState = GattState(
         connected = true,
         services = listOf(
             GattServiceInfo(
                 uuid = service,
-                characteristics = listOf(
-                    GattCharInfo(
-                        uuid = characteristic,
-                        properties = properties,
-                        descriptorUuids = emptyList(),
-                    ),
-                ),
+                characteristics = listOf(characteristic(characteristic, properties)),
             ),
         ),
+    )
+
+    private fun characteristic(uuid: UUID, properties: Int): GattCharInfo = GattCharInfo(
+        uuid = uuid,
+        properties = properties,
+        descriptorUuids = emptyList(),
     )
 
     private fun item(
@@ -125,5 +215,6 @@ class MeasurementProtocolsTest {
     private companion object {
         const val PROPERTY_READ = 0x02
         const val PROPERTY_NOTIFY = 0x10
+        const val PROPERTY_INDICATE = 0x20
     }
 }

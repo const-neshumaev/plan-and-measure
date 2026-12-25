@@ -324,6 +324,28 @@ class BleGattClient(
         return success
     }
 
+    /**
+     * Subscribes only to characteristics that can carry measurements in a normal session.
+     *
+     * Full subscription is reserved for explicit BLE Lab experiments (ADR 0055).
+     */
+    suspend fun subscribeMeasurementCharacteristics(): Int {
+        val characteristics = MeasurementProtocols.measurementSubscriptionCharacteristics(
+            state = _state.value,
+            selectedProtocolId = _selectedProtocol.value?.id,
+        )
+        var success = 0
+        for (uuid in characteristics) {
+            if (setNotifications(uuid, true)) success++
+        }
+        log.add(
+            LogKind.SYSTEM,
+            "GATT",
+            "Subscribed to $success of ${characteristics.size} measurement characteristic(s)",
+        )
+        return success
+    }
+
     suspend fun readAllReadable(): Int {
         val candidates = _state.value.allCharacteristics.filter { it.canRead }
         var success = 0

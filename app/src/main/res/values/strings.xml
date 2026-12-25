@@ -57,6 +57,9 @@
     <string name="connect_reconnect_cancel">Cancel</string>
     <string name="connect_done">Done</string>
     <string name="connect_disconnect">Disconnect</string>
+    <string name="connect_saved_device">Saved rangefinder: %1$s</string>
+    <string name="connect_forget_device">Forget device</string>
+    <string name="connect_device_forgotten">Device forgotten</string>
 
     <!-- Sections -->
     <string name="section_measurements">Measurements</string>
