@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,11 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.ble.GattState
@@ -49,6 +51,7 @@ import com.planmeasure.ble.ScanItem
 import com.planmeasure.ble.SelectedProtocol
 import com.planmeasure.ble.looksLikeRangefinder
 import com.planmeasure.ui.components.BleAvailabilityGate
+import kotlinx.coroutines.awaitCancellation
 
 /**
  * User-facing connection flow: finds nearby devices, highlights the rangefinder and lets the
@@ -134,11 +137,19 @@ private fun DiscoveryContent(
     onForget: () -> Unit,
 ) {
     // connect() stops scanning; resume discovery when an attempt finishes without a connection.
-    LaunchedEffect(connectingAddress) {
-        if (connectingAddress == null) viewModel.startScan()
-    }
-    DisposableEffect(Unit) {
-        onDispose { viewModel.stopScan() }
+    // Scanning is scoped to RESUMED so leaving the app in the background stops it and coming
+    // back resumes discovery on this screen.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner, connectingAddress) {
+        if (connectingAddress != null) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.startScan()
+            try {
+                awaitCancellation()
+            } finally {
+                viewModel.stopScan()
+            }
+        }
     }
 
     val visibleDevices = remember(devices) {

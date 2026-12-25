@@ -3,6 +3,7 @@ package com.planmeasure
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
@@ -15,6 +16,7 @@ import com.planmeasure.ble.BleUuids
 import com.planmeasure.ble.GattState
 import com.planmeasure.ble.LastDeviceStorage
 import com.planmeasure.ble.RememberedDevice
+import com.planmeasure.ble.ScanDeviceStore
 import com.planmeasure.ble.ScanItem
 import com.planmeasure.logging.LogExporter
 import com.planmeasure.logging.LogKind
@@ -37,13 +39,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -61,6 +63,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
 
     private val packetLog = PacketLog()
     private val scanner = BleScanner(app)
+    private val scanDevices = ScanDeviceStore()
     private val client = BleGattClient(app, packetLog)
     private val lastDeviceStorage = LastDeviceStorage(app)
 
@@ -111,6 +114,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     val snackbar = _snackbar.asSharedFlow()
 
     private var scanJob: Job? = null
+    private var scanGeneration = 0L
     private var reconnectJob: Job? = null
     private var experimentJob: Job? = null
 
@@ -309,62 +313,71 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startScan() {
         if (_scanning.value) return
-        scanJob?.cancel()
+        val generation = ++scanGeneration
+        val previous = scanJob
+        scanDevices.clear()
         _devices.value = emptyList()
         _scanning.value = true
         scanJob = viewModelScope.launch {
+            // Let the previous callbackFlow finish stopScan before starting a new scan.
+            previous?.cancelAndJoin()
+            if (generation != scanGeneration) return@launch
+
             // Results arrive many times per second, so they are published in batches: a list
-            // that only grows once in a while stays readable while the user scrolls it.
-            val pending = LinkedHashMap<String, ScanItem>()
+            // that only changes once in a while stays readable while the user scrolls it.
             val publisher = launch {
                 while (isActive) {
                     delay(SCAN_PUBLISH_INTERVAL_MS)
-                    publishScanResults(pending)
+                    if (generation == scanGeneration) publishScanSnapshot()
                 }
             }
             try {
                 scanner.scan()
                     .catch { _ ->
-                        _scanning.value = false
+                        if (generation == scanGeneration) {
+                            publishScanSnapshot()
+                            _scanning.value = false
+                        }
                     }
                     .collect { item ->
                         // Scanning happens before an experiment starts, so nearby devices
                         // never reach the report (ADR 0052).
-                        pending[item.address] = item
+                        if (generation == scanGeneration) {
+                            scanDevices.put(item, scanClockMs())
+                        }
                     }
             } finally {
-                // Results still waiting for the next tick are dropped: a finished scan must not
-                // fill the list of a newer one.
+                // The publisher never touches a newer scan: stopScan publishes the final
+                // snapshot after invalidating this generation.
                 publisher.cancel()
             }
         }
     }
 
-    private fun publishScanResults(pending: MutableMap<String, ScanItem>) {
-        if (pending.isEmpty()) return
-        val incoming = pending.values.toList()
-        pending.clear()
-        _devices.update { current ->
-            val merged = current.toMutableList()
-            for (item in incoming) {
-                val index = merged.indexOfFirst { it.address == item.address }
-                if (index >= 0) {
-                    // Update in place: re-sorting by RSSI makes rows jump under the finger
-                    // while the user is trying to tap Connect.
-                    merged[index] = item
-                } else {
-                    merged.add(item)
-                }
-            }
-            merged
-        }
+    private fun publishScanSnapshot() {
+        scanDevices.pruneStale(scanClockMs())
+        _devices.value = scanDevices.items()
     }
 
     fun stopScan() {
+        scanGeneration++
         scanJob?.cancel()
         scanJob = null
         _scanning.value = false
+        publishScanSnapshot()
     }
+
+    /**
+     * Drops discovered devices not seen for the scan TTL without restarting the scan.
+     *
+     * Called when the app returns to the foreground, so BLE Lab does not show devices found
+     * before a long background pause when it waits for the user to start a new scan.
+     */
+    fun pruneStaleScanDevices() {
+        publishScanSnapshot()
+    }
+
+    private fun scanClockMs(): Long = SystemClock.elapsedRealtime()
 
     fun setRequestMtuOnConnect(enabled: Boolean) {
         _requestMtuOnConnect.value = enabled

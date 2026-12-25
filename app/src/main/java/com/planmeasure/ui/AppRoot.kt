@@ -2,11 +2,15 @@ package com.planmeasure.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.planmeasure.LabViewModel
 import com.planmeasure.settings.SettingsViewModel
@@ -45,6 +49,21 @@ fun AppRoot(
     var labOpen by rememberSaveable { mutableStateOf(false) }
     var connectOpen by rememberSaveable { mutableStateOf(false) }
     val settings by settingsViewModel.settings.collectAsState()
+
+    // Scanning must never continue while the app is in the background. Discovery screens
+    // restart their own scan when they become visible again (see ConnectScreen).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopScan()
+                Lifecycle.Event.ON_RESUME -> viewModel.pruneStaleScanDevices()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(
         enabled = section != null &&
