@@ -240,7 +240,7 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** Adds a decoded device frame to the open list unless recording is paused. */
+    /** Adds a valid decoded frame to the open list unless recording is paused. */
     fun onRangefinderFrame(frame: DistanceFrame) {
         if (_capturePaused.value) return
         val current = _openList.value ?: return

@@ -877,7 +877,8 @@ private class PdfWriter(
 
     private fun lengthCell(millimeters: Double?, unit: LengthUnit): String {
         if (millimeters == null || !millimeters.isFinite()) return EMPTY_CELL
-        return Length.format(Length.canonical(BigDecimal.valueOf(millimeters)), unit)
+        val canonical = Length.canonical(BigDecimal.valueOf(millimeters)) ?: return EMPTY_CELL
+        return Length.format(canonical, unit)
     }
 
     private fun openingKindLabel(kind: Plan3dOpeningKind): String = context.getString(
@@ -1995,7 +1996,9 @@ private class PdfWriter(
 
     private fun lengthText(millimeters: Double, unit: LengthUnit): String {
         if (!millimeters.isFinite()) return context.getString(R.string.export_unavailable)
-        val value = Length.format(Length.canonical(BigDecimal.valueOf(millimeters)), unit)
+        val canonical = Length.canonical(BigDecimal.valueOf(millimeters))
+            ?: return context.getString(R.string.export_unavailable)
+        val value = Length.format(canonical, unit)
         return "$value ${unitLabel(unit)}"
     }
 

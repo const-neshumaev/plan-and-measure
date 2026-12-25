@@ -23,6 +23,7 @@ import com.planmeasure.units.Length
 import com.planmeasure.units.LengthInput
 import com.planmeasure.units.LengthUnit
 import com.planmeasure.units.toCanonicalMillimeters
+import com.planmeasure.units.toPositiveCanonicalMillimeters
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -213,8 +214,7 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
     /** Writes a decoded rangefinder reading as the height; returns `true` when it was accepted. */
     fun setHeightFromFrame(frame: DistanceFrame): Boolean {
         val current = _openPlan.value ?: return false
-        val valueMm = frame.toCanonicalMillimeters() ?: return false
-        if ((valueMm.toDoubleOrNull() ?: 0.0) <= 0.0) return false
+        val valueMm = frame.toPositiveCanonicalMillimeters() ?: return false
         applyHeight(valueMm)
         return true
     }
@@ -381,7 +381,7 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Writes a rangefinder reading into a base wall dimension, see ADR 0008. */
     fun onBaseRangefinderFrame(edgeId: String, frame: DistanceFrame): Boolean {
-        val valueMm = frame.toCanonicalMillimeters() ?: return false
+        val valueMm = frame.toPositiveCanonicalMillimeters() ?: return false
         applyBaseDimension(edgeId, valueMm, MeasurementSource.RANGFINDER)
         return true
     }
@@ -531,7 +531,11 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
         dimension: Plan3dOpeningDimension,
         frame: DistanceFrame,
     ): Boolean {
-        val valueMm = frame.toCanonicalMillimeters() ?: return false
+        val valueMm = if (dimension.isSide) {
+            frame.toPositiveCanonicalMillimeters()
+        } else {
+            frame.toCanonicalMillimeters()
+        } ?: return false
         return applyOpeningDimension(id, dimension, valueMm)
     }
 

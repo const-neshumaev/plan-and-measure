@@ -1,17 +1,20 @@
 package com.planmeasure.protocol
 
+import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrameCodecTest {
 
     private fun ascii(text: String) = text.toByteArray(Charsets.US_ASCII)
 
+    private fun padded(text: String) = ascii(text.padEnd(FrameCodec.FRAME_LENGTH, ' '))
+
     private fun decode(text: String): DistanceFrame {
-        val padded = text.padEnd(FrameCodec.FRAME_LENGTH, ' ')
-        val frame = FrameCodec.decode(ascii(padded))
+        val frame = FrameCodec.decode(padded(text))
         assertNotNull("Frame must decode: $text", frame)
         return frame!!
     }
@@ -197,14 +200,6 @@ class FrameCodecTest {
     }
 
     @Test
-    fun decodesMillimetersForCompleteness() {
-        val frame = decode("D1.5mm")
-        assertEquals(DistanceUnit.MILLIMETERS, frame.unit)
-        assertEquals(1.5, frame.normalizedValue, 1e-9)
-        assertEquals(1.5, frame.valueMm!!, 1e-9)
-    }
-
-    @Test
     fun decodesAllCapturedMeterFrames() {
         val expected = listOf(
             "D1.479m" to 1.479,
@@ -240,10 +235,162 @@ class FrameCodecTest {
     }
 
     @Test
-    fun trimsNullAndSpacePadding() {
-        val frame = FrameCodec.decode(ascii("D2.000m ") + byteArrayOf(0, 0))
+    fun acceptsSpacePaddingAndRejectsNullPadding() {
+        val frame = FrameCodec.decode(ascii("D2.000m         "))
         assertNotNull(frame)
         assertEquals(2.0, frame!!.normalizedValue, 1e-9)
+
+        val withNull = padded("D2.000m").copyOf()
+        withNull[7] = 0
+        assertNull(FrameCodec.decode(withNull))
+    }
+
+    @Test
+    fun acceptsOnlyExact16ByteFrames() {
+        assertNull(FrameCodec.decode(ascii("D2.000m")))
+        assertNull(FrameCodec.decode(ascii("D2.000m        ")))
+        assertNull(FrameCodec.decode(ascii("D2.000m          ")))
+        assertNotNull(FrameCodec.decode(padded("D2.000m")))
+    }
+
+    @Test
+    fun rejectsWrongPrefix() {
+        assertNull(FrameCodec.decode(padded("X1.000m")))
+        assertNull(FrameCodec.decode(padded("d1.000m")))
+        assertNull(FrameCodec.decode(padded("11.000m")))
+    }
+
+    @Test
+    fun rejectsMillimetersAndExponentNotation() {
+        assertNull(FrameCodec.decode(padded("D1e999999999mm")))
+        assertNull(FrameCodec.decode(padded("D1e3m")))
+        assertNull(FrameCodec.decode(padded("D1E+3m")))
+        assertNull(FrameCodec.decode(padded("D1e-3m")))
+        assertNull(FrameCodec.decode(padded("D1.5mm")))
+        assertNull(FrameCodec.decode(padded("D1.500mm")))
+        assertEquals(DistanceUnit.UNKNOWN, FrameCodec.unitOf("mm"))
+    }
+
+    @Test
+    fun enforcesZeroToHundredMetersInclusive() {
+        assertEquals(0.0, decode("D0.000m").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0.00m").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0.00ft").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0.00ftin").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0'00\"").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0.0in").normalizedValue, 1e-9)
+        assertEquals(0.0, decode("D0in").normalizedValue, 1e-9)
+
+        assertEquals(100000.0, decode("D100.000m").valueMm!!, 1e-9)
+        assertNull(FrameCodec.decode(padded("D100.001m")))
+        assertEquals(100000.0, decode("D1000.00m").valueMm!!, 1e-9)
+        assertNull(FrameCodec.decode(padded("D1000.01m")))
+        assertEquals(99999.6984, decode("D3280.83ft").valueMm!!, 1e-6)
+        assertNull(FrameCodec.decode(padded("D3300.00ft")))
+        assertEquals(99999.8, decode("DW3700.0in").valueMm!!, 1e-6)
+        assertNull(FrameCodec.decode(padded("DW3700.8in")))
+        assertEquals(99999.8, decode("DW37000in").valueMm!!, 1e-6)
+        assertNull(FrameCodec.decode(padded("DW37000in   1/16")))
+    }
+
+    @Test
+    fun rejectsOverflowAndMalformedNumbers() {
+        assertNull(FrameCodec.decode(padded("D9999999.999m")))
+        assertNull(FrameCodec.decode(padded("D9999.99ft")))
+        assertNull(FrameCodec.decode(padded("D999999999.9in")))
+        assertNull(FrameCodec.decode(padded("D01.000m")))
+        assertNull(FrameCodec.decode(padded("D1.0000m")))
+        assertNull(FrameCodec.decode(padded("D1.00.0m")))
+        assertNull(FrameCodec.decode(padded("D+1.000m")))
+        assertNull(FrameCodec.decode(padded("D-1.000m")))
+        assertNull(FrameCodec.decode(padded("D1.000 m")))
+        assertNull(FrameCodec.decode(padded("D1.000m0")))
+        assertNull(FrameCodec.decode(padded("D?1.000m")))
+        assertNull(FrameCodec.decode(padded("D?1.00ft")))
+        assertNull(FrameCodec.decode(padded("D1.12ftin   1/ 2")))
+    }
+
+    @Test
+    fun rejectsInvalidFractions() {
+        assertNull(FrameCodec.decode(ascii("D32000in    2/ 8")))
+        assertNull(FrameCodec.decode(ascii("D32000in    0/ 8")))
+        assertNull(FrameCodec.decode(ascii("D32000in    1/ 3")))
+        assertNull(FrameCodec.decode(ascii("D32000in     1/2")))
+        assertNull(FrameCodec.decode(ascii("D32000in    1/08")))
+        assertNull(FrameCodec.decode(ascii("D32000in    9/ 8")))
+        assertNull(FrameCodec.decode(ascii("D0'00\"   9999/16")))
+        assertNull(FrameCodec.decode(ascii("D0'00\"     1/999")))
+        assertNull(FrameCodec.decode(ascii("D32000in   5/ 8 ")))
+        assertNull(FrameCodec.decode(ascii("D123000in   1/16")))
+
+        assertEquals(32.8125, FrameCodec.decode(ascii("D32000in   13/16"))!!.normalizedValue, 1e-9)
+        assertEquals(123.0625, FrameCodec.decode(ascii("D<3000in    1/16"))!!.normalizedValue, 1e-9)
+    }
+
+    @Test
+    fun rejectsNonAsciiBytes() {
+        val base = padded("D1.000m")
+        for (value in 0x80..0xFF) {
+            val bytes = base.copyOf()
+            bytes[8] = value.toByte()
+            assertNull(FrameCodec.decode(bytes))
+        }
+        val utf8Space = base.copyOf()
+        utf8Space[7] = 0xC2.toByte()
+        utf8Space[8] = 0xA0.toByte()
+        assertNull(FrameCodec.decode(utf8Space))
+    }
+
+    @Test
+    fun rejectsEveryShortByteArrayWithoutThrowing() {
+        for (length in 0..2) {
+            val count = when (length) {
+                0 -> 1
+                1 -> 256
+                else -> 65_536
+            }
+            for (value in 0 until count) {
+                val bytes = ByteArray(length)
+                if (length >= 1) bytes[0] = value.toByte()
+                if (length == 2) bytes[1] = (value ushr 8).toByte()
+                assertNull(FrameCodec.decode(bytes))
+            }
+        }
+        assertNull(FrameCodec.decode(ByteArray(1_000_000)))
+    }
+
+    @Test
+    fun fuzzesRandomAndMutatedFramesWithoutThrowing() {
+        val validFrames = listOf(
+            padded("D3.690m"),
+            padded("D11.08ftin  3/16"),
+            padded("D12'07\"     5/16"),
+            padded("D?987.9in"),
+            padded("D32000in    5/ 8"),
+        )
+        for (source in validFrames) {
+            for (position in source.indices) {
+                for (value in 0..255) {
+                    val mutated = source.copyOf()
+                    mutated[position] = value.toByte()
+                    FrameCodec.decode(mutated)?.let(::assertValidFrame)
+                }
+            }
+        }
+
+        val random = Random(0x5EED)
+        repeat(20_000) {
+            val bytes = ByteArray(random.nextInt(48))
+            random.nextBytes(bytes)
+            FrameCodec.decode(bytes)?.let(::assertValidFrame)
+        }
+        val alphabet = "D0123456789.:'\"<>?~ /-eEftinm".toCharArray()
+        repeat(20_000) {
+            val chars = CharArray(FrameCodec.FRAME_LENGTH)
+            for (index in chars.indices) chars[index] = alphabet[random.nextInt(alphabet.size)]
+            chars[0] = 'D'
+            FrameCodec.decode(ascii(String(chars)))?.let(::assertValidFrame)
+        }
     }
 
     @Test
@@ -259,5 +406,17 @@ class FrameCodecTest {
     fun keepsRawPaddingForAnalysis() {
         val frame = decode("D1.000m")
         assertEquals("D1.000m         ", frame.raw)
+    }
+
+    private fun assertValidFrame(frame: DistanceFrame) {
+        assertEquals(FrameCodec.FRAME_LENGTH, frame.raw.length)
+        assertEquals('D', frame.prefix)
+        assertTrue(frame.normalizedValue.isFinite())
+        assertTrue(frame.normalizedValue >= 0.0)
+        val millimeters = frame.valueMm
+        assertNotNull(millimeters)
+        assertTrue(millimeters!!.isFinite())
+        assertTrue(millimeters in 0.0..FrameCodec.MAX_DISTANCE_MILLIMETERS.toDouble())
+        assertTrue(frame.normalizedText.length <= 24)
     }
 }

@@ -16,7 +16,8 @@ internal const val MISMATCH_MARK = "≈ "
 @Composable
 internal fun planLengthText(millimeters: Double, unit: LengthUnit): String {
     if (!millimeters.isFinite()) return ""
-    val value = Length.format(Length.canonical(BigDecimal.valueOf(millimeters)), unit)
+    val canonical = Length.canonical(BigDecimal.valueOf(millimeters)) ?: return ""
+    val value = Length.format(canonical, unit)
     return "$value ${stringResource(unit.labelRes())}"
 }
 

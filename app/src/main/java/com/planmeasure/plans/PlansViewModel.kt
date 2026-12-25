@@ -11,7 +11,7 @@ import com.planmeasure.settings.LastLengthUnitStorage
 import com.planmeasure.units.Length
 import com.planmeasure.units.LengthInput
 import com.planmeasure.units.LengthUnit
-import com.planmeasure.units.toCanonicalMillimeters
+import com.planmeasure.units.toPositiveCanonicalMillimeters
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -341,14 +341,15 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
      * Writes a decoded rangefinder reading into the dimension of [edgeId].
      *
      * The caller passes only the edge whose editor is open, so readings never land on a wall the
-     * user is not looking at. Frames with an unknown unit are dropped, like in measurement lists.
+     * user is not looking at. Invalid frames and zero readings are dropped: a wall length must be
+     * positive.
      *
      * Returns `true` when the reading became the value of the wall, so the screen can close the
      * card: a measurement is complete when the device sends it, and an unchanged value still counts
      * because the wall already holds it.
      */
     fun onRangefinderFrame(edgeId: String, frame: DistanceFrame): Boolean {
-        val valueMm = frame.toCanonicalMillimeters() ?: return false
+        val valueMm = frame.toPositiveCanonicalMillimeters() ?: return false
         applyDimension(edgeId, valueMm, MeasurementSource.RANGFINDER)
         return true
     }
