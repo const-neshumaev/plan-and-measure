@@ -31,12 +31,16 @@ graph TD
 
 - `ui/AppRoot.kt` — верхнеуровневая навигация: главное меню, разделы MVP (`HomeSection`) и
   `BLE Lab`. Состояние верхнеуровневой навигации хранится в `rememberSaveable`, а не во ViewModel.
+  Он также следит за жизненным циклом Activity: при уходе из `RESUMED` останавливает сканирование,
+  а при возврате удаляет устаревшие найденные устройства.
 - Открытые объекты переживают временный выход из раздела: список измерений живёт в
   `MeasurementsViewModel`, план — в `PlansViewModel`, 3D-план — в `Plan3dViewModel`, съёмка — в
   `SurveyViewModel`, проект — в `ProjectsViewModel`.
 - `HomeScreen` показывает статус соединения из `LabViewModel`, но не управляет GATT.
 - `ui/connect/ConnectScreen` — пользовательский сценарий поиска и подключения; BLE-сессией всё равно
-  владеет `LabViewModel`.
+  владеет `LabViewModel`. Сканирование привязано к `repeatOnLifecycle(RESUMED)`: на переднем плане
+  оно запускается автоматически и останавливается при уходе в фон или с экрана. `BLE Lab` после
+  возврата из фона сканирование само не запускает — только по явному действию пользователя.
 - `ui/components/BleAvailabilityGate` — единая проверка разрешений и включённого Bluetooth для
   экранов сканирования.
 - `ui/lab/LabFlow` владеет app bar и back-навигацией лаборатории; `ScanScreen`, `ExperimentScreen` и
@@ -51,6 +55,12 @@ graph TD
   `deviceFrames`. Он же владеет открытым экспериментом `BLE Lab`: режимом, шагами сценария,
   готовым отчётом и явным завершением; журнал живёт только внутри эксперимента
   ([ADR 0052](adr/0052-research-logs-are-explicit-experiment-sessions.md)).
+- Найденные при сканировании устройства `LabViewModel` хранит в `ble/ScanDeviceStore` — чистом
+  ограниченном списке с временем жизни записи 20 с и пределом 200 устройств. Снимок для UI
+  публикуется порциями раз в 2 с. При переполнении вытесняются устаревшие записи, затем устройства
+  без признаков известного протокола (слабейший RSSI, при равенстве старейшее), а устройства с
+  признаками протокола сохраняются в приоритете. Фильтра сканирования по имени или UUID нет
+  (ADR 0053); список сессионный и нигде не сохраняется.
 - `BleGattClient` — тонкая обёртка над GATT. Все операции `suspend`, сериализованы мьютексом, каждая
   имеет таймаут. После discovery он выбирает протокол через `MeasurementProtocols`:
   `MeasurementProtocol` объединяет подсказки рекламы, матчер GATT-профиля, характеристику измерений
@@ -236,7 +246,7 @@ graph TD
 |---|---|
 | Запуск приложения | `MainActivity.kt` — тема, локаль, edge-to-edge |
 | Навигация | `ui/AppRoot.kt` — меню, разделы MVP, подключение, BLE Lab |
-| BLE-сессия | `LabViewModel.kt`, затем `ble/BleGattClient.kt` |
+| BLE-сессия | `LabViewModel.kt`, `ble/BleGattClient.kt`, `ble/ScanDeviceStore.kt` |
 | Измерения | `measurements/MeasurementsViewModel.kt`, `ui/measurements/MeasurementsFlow.kt` |
 | Планы | `plans/PlansViewModel.kt`, `ui/plans/PlansFlow.kt`, `PlanGeometry.kt`, `PlanEditing.kt`, `PlanRectify.kt`, `PlanScale.kt`, `PlanMeasurements.kt` |
 | 3D Планы | `plan3d/Plan3dViewModel.kt`, `ui/plan3d/Plan3dFlow.kt`, `Plan3dGeometry.kt`, `Plan3dMeasurements.kt`, `Plan3dProjection.kt`, `Plan3dRaster.kt`, `Plan3dFaceGesture.kt`, `Plan3dDimensionLayout.kt` |
