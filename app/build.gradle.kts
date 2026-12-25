@@ -40,6 +40,13 @@ android {
         compose = true
         buildConfig = true
     }
+
+    bundle {
+        language {
+            // In-app language switching needs both resource sets regardless of the device locale.
+            enableSplit = false
+        }
+    }
 }
 
 dependencies {

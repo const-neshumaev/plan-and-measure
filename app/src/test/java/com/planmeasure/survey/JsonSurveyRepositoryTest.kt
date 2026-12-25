@@ -85,6 +85,8 @@ class JsonSurveyRepositoryTest {
         repository.reload()
         repository.create("Living room")
         File(photoDirectory, "$SURVEY_ID.jpg").writeText("photo")
+        File(photoDirectory, "$SURVEY_ID.camera.jpg").writeText("camera")
+        File(photoDirectory, "$SURVEY_ID.jpg.tmp").writeText("partial")
 
         val renamed = repository.rename(SURVEY_ID, "Hall")
         assertEquals("Hall", renamed?.name)
@@ -95,7 +97,29 @@ class JsonSurveyRepositoryTest {
         assertTrue(repository.surveys.value.isEmpty())
         assertFalse(File(directory, "$SURVEY_ID.json").exists())
         assertFalse(File(photoDirectory, "$SURVEY_ID.jpg").exists())
+        assertFalse(File(photoDirectory, "$SURVEY_ID.camera.jpg").exists())
+        assertFalse(File(photoDirectory, "$SURVEY_ID.jpg.tmp").exists())
         assertFalse(repository.hasDocument(SURVEY_ID))
+    }
+
+    @Test
+    fun removesOnlyOrphanCameraTargetsOnReload() = runBlocking {
+        val repository = repository()
+        repository.reload()
+        repository.create("Living room")
+        val activeTarget = File(photoDirectory, "$SURVEY_ID.camera.jpg")
+            .apply { writeText("camera") }
+        val orphanTarget = File(photoDirectory, "$FIRST_ID.camera.jpg")
+            .apply { writeText("orphan") }
+        val tempFile = File(photoDirectory, "$SURVEY_ID.jpg.tmp")
+            .apply { writeText("partial") }
+
+        val reopened = repository()
+        reopened.reload()
+
+        assertTrue(activeTarget.isFile)
+        assertFalse(orphanTarget.exists())
+        assertTrue(tempFile.isFile)
     }
 
     @Test
