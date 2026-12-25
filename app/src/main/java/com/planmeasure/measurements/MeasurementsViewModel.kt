@@ -45,8 +45,8 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
     private val _openList = MutableStateFlow<MeasurementList?>(null)
     val openList = _openList.asStateFlow()
 
-    private val _capturePaused = MutableStateFlow(false)
-    val capturePaused = _capturePaused.asStateFlow()
+    private val _captureState = MutableStateFlow(MeasurementCaptureState())
+    val captureState = _captureState.asStateFlow()
 
     private val _lastAddedMeasurementId = MutableStateFlow<String?>(null)
 
@@ -81,7 +81,7 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
                 if (document == null) {
                     report(R.string.measurement_error_load)
                 } else {
-                    _capturePaused.value = false
+                    _captureState.value = MeasurementCapture.opened(document.measurements.size)
                     _openList.value = document
                 }
             }
@@ -90,7 +90,7 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close() {
         _openList.value = null
-        _capturePaused.value = false
+        _captureState.value = MeasurementCapture.closed()
         _lastAddedMeasurementId.value = null
     }
 
@@ -123,7 +123,7 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { repository.create(name, lastUnit.load()) }
                     .onSuccess { created ->
                         if (open) {
-                            _capturePaused.value = false
+                            _captureState.value = MeasurementCapture.opened(0)
                             _lastAddedMeasurementId.value = null
                             _openList.value = created
                         }
@@ -180,6 +180,10 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
     /** Adds a manually entered value of the open list; the unit is the list's own. */
     fun addMeasurement(valueText: String, comment: String) {
         val current = _openList.value ?: return
+        if (MeasurementCapture.isFull(current.measurements.size)) {
+            blockAddition()
+            return
+        }
         val valueMm = LengthInput.normalize(valueText, current.unit) ?: return
         append(
             Measurement(
@@ -219,31 +223,42 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteMeasurement(id: String): Measurement? {
         val current = _openList.value ?: return null
         val removed = current.measurements.firstOrNull { it.id == id } ?: return null
-        if (_lastAddedMeasurementId.value == id) _lastAddedMeasurementId.value = null
-        commit(
-            current.copy(
-                updatedAt = System.currentTimeMillis(),
-                measurements = current.measurements.filterNot { it.id == id },
-            ),
+        val updated = current.copy(
+            updatedAt = System.currentTimeMillis(),
+            measurements = current.measurements.filterNot { it.id == id },
         )
+        if (_lastAddedMeasurementId.value == id) _lastAddedMeasurementId.value = null
+        _captureState.value = MeasurementCapture.deleted(
+            _captureState.value,
+            updated.measurements.size,
+        )
+        commit(updated)
         return removed
     }
 
     fun restoreMeasurement(measurement: Measurement) {
         val current = _openList.value ?: return
         if (current.measurements.any { it.id == measurement.id }) return
-        commit(
-            current.copy(
-                updatedAt = System.currentTimeMillis(),
-                measurements = current.measurements + measurement,
-            ),
+        if (MeasurementCapture.isFull(current.measurements.size)) {
+            blockAddition()
+            return
+        }
+        val updated = current.copy(
+            updatedAt = System.currentTimeMillis(),
+            measurements = current.measurements + measurement,
         )
+        _captureState.value = MeasurementCapture.added(
+            _captureState.value,
+            updated.measurements.size,
+        )
+        commit(updated)
     }
 
     /** Adds a valid decoded frame to the open list unless recording is paused. */
     fun onRangefinderFrame(frame: DistanceFrame) {
-        if (_capturePaused.value) return
-        val current = _openList.value ?: return
+        val capture = _captureState.value
+        if (capture.paused) return
+        if (_openList.value == null) return
         val valueMm = frame.toCanonicalMillimeters() ?: return
         val measurement = Measurement(
             id = UUID.randomUUID().toString(),
@@ -251,18 +266,21 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
             createdAt = System.currentTimeMillis(),
             source = MeasurementSource.RANGFINDER,
         )
-        _lastAddedMeasurementId.value = measurement.id
-        commit(
-            current.copy(
-                updatedAt = measurement.createdAt,
-                measurements = current.measurements + measurement,
-            ),
-        )
+        append(measurement)
     }
 
     fun setCapturePaused(paused: Boolean) {
-        if (_openList.value == null) return
-        _capturePaused.value = paused
+        val current = _openList.value ?: return
+        _captureState.value = MeasurementCapture.setPaused(
+            _captureState.value,
+            paused,
+            current.measurements.size,
+        )
+    }
+
+    /** Closes the list-limit dialog; recording stays paused until the list has room again. */
+    fun dismissLimitDialog() {
+        _captureState.value = MeasurementCapture.dismissLimitDialog(_captureState.value)
     }
 
     /** Changes the unit of the open list; the stored millimeters are not touched. */
@@ -275,13 +293,24 @@ class MeasurementsViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun append(measurement: Measurement) {
         val current = _openList.value ?: return
-        _lastAddedMeasurementId.value = measurement.id
-        commit(
-            current.copy(
-                updatedAt = measurement.createdAt,
-                measurements = current.measurements + measurement,
-            ),
+        if (MeasurementCapture.isFull(current.measurements.size)) {
+            blockAddition()
+            return
+        }
+        val updated = current.copy(
+            updatedAt = measurement.createdAt,
+            measurements = current.measurements + measurement,
         )
+        _lastAddedMeasurementId.value = measurement.id
+        _captureState.value = MeasurementCapture.added(
+            _captureState.value,
+            updated.measurements.size,
+        )
+        commit(updated)
+    }
+
+    private fun blockAddition() {
+        _captureState.value = MeasurementCapture.blocked(_captureState.value)
     }
 
     private fun commit(list: MeasurementList) {

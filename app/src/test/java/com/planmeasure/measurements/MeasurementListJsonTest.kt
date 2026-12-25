@@ -76,4 +76,23 @@ class MeasurementListJsonTest {
         assertEquals(decoded.createdAt, decoded.updatedAt)
         assertEquals("", decoded.measurements.single().comment)
     }
+
+    @Test
+    fun keepsExistingListsLongerThanCurrentLimit() {
+        val long = sample().copy(
+            measurements = (1..MAX_MEASUREMENTS_PER_LIST + 1).map { index ->
+                Measurement(
+                    id = "00000000-0000-0000-0000-${index.toString().padStart(12, '0')}",
+                    valueMm = (1000 + index).toString(),
+                    createdAt = index.toLong(),
+                    source = MeasurementSource.MANUAL,
+                )
+            },
+        )
+
+        val decoded = MeasurementListJson.decode(MeasurementListJson.encode(long))
+
+        assertEquals(MAX_MEASUREMENTS_PER_LIST + 1, decoded.measurements.size)
+        assertEquals(long, decoded)
+    }
 }

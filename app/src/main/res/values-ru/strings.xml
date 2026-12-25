@@ -13,6 +13,7 @@
     <string name="action_edit">Изменить</string>
     <string name="action_export">Экспорт</string>
     <string name="action_expand">Развернуть</string>
+    <string name="action_got_it">Понятно</string>
     <string name="action_more">Ещё</string>
     <string name="action_move">Переместить</string>
     <string name="action_open">Открыть</string>
@@ -110,8 +111,11 @@
     <string name="measurement_error_delete">Не удалось удалить список</string>
     <string name="measurement_error_load">Не удалось открыть список</string>
     <string name="measurement_capture_paused">Запись приостановлена</string>
+    <string name="measurement_capture_limit">Список заполнен</string>
     <string name="measurement_capture_pause">Пауза</string>
     <string name="measurement_capture_resume">Продолжить</string>
+    <string name="measurement_limit_title">Достигнут лимит списка</string>
+    <string name="measurement_limit_text">Список достиг лимита: %1$d измерений. Для продолжения измерений создайте новый список.</string>
     <string name="measurement_source_rangefinder">С дальномера</string>
     <string name="measurement_source_manual">Введено вручную</string>
 

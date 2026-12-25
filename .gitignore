@@ -15,3 +15,6 @@ captures/
 
 # Local BLE captures contain MAC addresses and names of nearby third-party devices.
 docs/protocol-research/dumps/
+
+# Local working notes and iteration plans are not committed.
+docs/work/
