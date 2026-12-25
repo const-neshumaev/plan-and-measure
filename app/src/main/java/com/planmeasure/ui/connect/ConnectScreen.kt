@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.ble.GattState
+import com.planmeasure.ble.RememberedDevice
 import com.planmeasure.ble.ScanItem
 import com.planmeasure.ble.SelectedProtocol
 import com.planmeasure.ble.looksLikeRangefinder
@@ -94,12 +95,16 @@ fun ConnectScreen(viewModel: LabViewModel, onDone: () -> Unit) {
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            val rememberedDevice = lastDevice
             if (gattState.connected) {
                 ConnectedContent(
                     state = gattState,
                     selectedProtocol = selectedProtocol,
+                    canForget = rememberedDevice != null &&
+                        rememberedDevice.address == gattState.deviceAddress,
                     onDone = onDone,
                     onDisconnect = viewModel::disconnect,
+                    onForget = viewModel::forgetDevice,
                 )
             } else {
                 BleAvailabilityGate {
@@ -109,7 +114,8 @@ fun ConnectScreen(viewModel: LabViewModel, onDone: () -> Unit) {
                         scanning = scanning,
                         connectingAddress = connectingAddress,
                         reconnecting = reconnecting,
-                        lastDeviceName = lastDevice?.name,
+                        lastDevice = rememberedDevice,
+                        onForget = viewModel::forgetDevice,
                     )
                 }
             }
@@ -124,7 +130,8 @@ private fun DiscoveryContent(
     scanning: Boolean,
     connectingAddress: String?,
     reconnecting: Boolean,
-    lastDeviceName: String?,
+    lastDevice: RememberedDevice?,
+    onForget: () -> Unit,
 ) {
     // connect() stops scanning; resume discovery when an attempt finishes without a connection.
     LaunchedEffect(connectingAddress) {
@@ -156,8 +163,14 @@ private fun DiscoveryContent(
 
         if (reconnecting) {
             RestoringBanner(
-                deviceName = lastDeviceName ?: stringResource(R.string.device_unknown),
+                deviceName = lastDevice?.name ?: stringResource(R.string.device_unknown),
                 onCancel = viewModel::cancelReconnect,
+                onForget = onForget,
+            )
+        } else if (lastDevice != null) {
+            SavedDeviceCard(
+                deviceName = lastDevice.name ?: stringResource(R.string.device_unknown),
+                onForget = onForget,
             )
         }
 
@@ -232,29 +245,75 @@ private fun DiscoveryContent(
 }
 
 @Composable
-private fun RestoringBanner(deviceName: String, onCancel: () -> Unit) {
+private fun RestoringBanner(
+    deviceName: String,
+    onCancel: () -> Unit,
+    onForget: () -> Unit,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = stringResource(R.string.connect_reconnecting, deviceName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onCancel) {
+                    Text(stringResource(R.string.connect_reconnect_cancel))
+                }
+                TextButton(onClick = onForget) {
+                    Text(stringResource(R.string.connect_forget_device))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedDeviceCard(deviceName: String, onForget: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
+            Icon(
+                painter = painterResource(R.drawable.ic_bluetooth),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
             )
             Text(
-                text = stringResource(R.string.connect_reconnecting, deviceName),
+                text = stringResource(R.string.connect_saved_device, deviceName),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onCancel) {
-                Text(stringResource(R.string.connect_reconnect_cancel))
+            TextButton(onClick = onForget) {
+                Text(stringResource(R.string.connect_forget_device))
             }
         }
     }
@@ -349,8 +408,10 @@ private fun DeviceRow(
 private fun ConnectedContent(
     state: GattState,
     selectedProtocol: SelectedProtocol?,
+    canForget: Boolean,
     onDone: () -> Unit,
     onDisconnect: () -> Unit,
+    onForget: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -415,8 +476,18 @@ private fun ConnectedContent(
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.connect_done))
         }
-        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.connect_disconnect))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = onDisconnect, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.connect_disconnect))
+            }
+            if (canForget) {
+                TextButton(onClick = onForget, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.connect_forget_device))
+                }
+            }
         }
     }
 }

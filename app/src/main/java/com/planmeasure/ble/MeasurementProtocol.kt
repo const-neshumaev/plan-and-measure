@@ -83,6 +83,37 @@ object MeasurementProtocols {
             protocol.decode(value)?.let { DecodedMeasurement(protocol, it) }
         }
         .singleOrNull()
+
+    /**
+     * Characteristics a normal measurement session must subscribe to.
+     *
+     * A uniquely selected protocol limits subscriptions to its measurement characteristic.
+     * While the profile is ambiguous, only measurement characteristics of the GATT candidates
+     * are used. Other notifiable characteristics are reserved for explicit BLE Lab experiments
+     * (ADR 0055).
+     */
+    fun measurementSubscriptionCharacteristics(
+        state: GattState,
+        selectedProtocolId: String?,
+    ): List<UUID> {
+        val protocols = if (selectedProtocolId != null) {
+            listOfNotNull(byId(selectedProtocolId))
+        } else {
+            candidates(state)
+        }
+        return subscriptionCharacteristics(state.allCharacteristics, protocols)
+    }
+}
+
+internal fun subscriptionCharacteristics(
+    characteristics: List<GattCharInfo>,
+    protocols: List<MeasurementProtocol>,
+): List<UUID> {
+    val measurementUuids = protocols.mapTo(HashSet()) { it.measurementCharacteristic }
+    return characteristics
+        .filter { it.canSubscribe && it.uuid in measurementUuids }
+        .map { it.uuid }
+        .distinct()
 }
 
 /** The OEM ASCII frame layout of the Instrumax Sniper family and likely rebadged units. */

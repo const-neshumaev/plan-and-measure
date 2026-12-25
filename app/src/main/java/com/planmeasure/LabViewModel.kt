@@ -98,7 +98,9 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     val requestMtuOnConnect = _requestMtuOnConnect.asStateFlow()
 
     /** The device that will be restored when the connection is lost or the app restarts. */
-    private val _lastDevice = MutableStateFlow(lastDeviceStorage.load()?.takeIf { it.verified })
+    private val _lastDevice = MutableStateFlow(
+        lastDeviceStorage.load()?.takeIf { it.protocolConfirmed },
+    )
     val lastDevice = _lastDevice.asStateFlow()
 
     /** True while the app is trying to reconnect to [lastDevice] without user interaction. */
@@ -226,7 +228,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     address = address,
                     name = state.deviceName ?: activeDeviceName,
                     protocolId = protocol.id,
-                    verified = true,
+                    protocolConfirmed = true,
                 )
                 lastDeviceStorage.save(remembered)
                 _lastDevice.value = remembered
@@ -235,7 +237,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun restoreLastDevice() {
-        val device = _lastDevice.value?.takeIf { it.verified } ?: return
+        val device = _lastDevice.value?.takeIf { it.protocolConfirmed } ?: return
         packetLog.add(LogKind.SYSTEM, "CONNECT", "Restoring last device")
         startReconnect(device, firstDelayMs = 0L)
     }
@@ -284,6 +286,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     name = device.name,
                     requestMtu = true,
                     notifyErrors = false,
+                    subscribeAllCharacteristics = false,
                 )
                 if (restored) {
                     packetLog.add(
@@ -378,6 +381,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     name = item.name,
                     requestMtu = _requestMtuOnConnect.value,
                     notifyErrors = true,
+                    subscribeAllCharacteristics = false,
                 )
             } finally {
                 _connectingAddress.value = null
@@ -386,7 +390,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Connects to [address], configures the session and remembers the device.
+     * Connects to [address] and subscribes according to the session type.
      *
      * Runs under [sessionMutex] because a manual connect and a restore attempt must never
      * drive the GATT client at the same time.
@@ -396,6 +400,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         name: String?,
         requestMtu: Boolean,
         notifyErrors: Boolean,
+        subscribeAllCharacteristics: Boolean,
     ): Boolean = sessionMutex.withLock {
         sessionInProgress = true
         try {
@@ -423,7 +428,11 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 return@withLock false
             }
             client.resolveMeasurementProtocol()
-            client.subscribeAll()
+            if (subscribeAllCharacteristics) {
+                client.subscribeAll()
+            } else {
+                client.subscribeMeasurementCharacteristics()
+            }
 
             explicitDisconnect = false
             true
@@ -437,6 +446,27 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         cancelReconnect()
         client.disconnect()
         _screen.value = LabScreen.Scan
+    }
+
+    /**
+     * Forgets the remembered measurement device and drops its link without touching saved data.
+     *
+     * Stops automatic restore attempts and disconnects only when the active link belongs to the
+     * remembered device. An experiment is never interrupted by forgetting the measurement device.
+     */
+    fun forgetDevice() {
+        val remembered = _lastDevice.value ?: return
+        if (_experiment.value != null) return
+        val wasReconnecting = _reconnecting.value
+        val connectedAddress = gattState.value.deviceAddress
+        lastDeviceStorage.clear()
+        _lastDevice.value = null
+        cancelReconnect()
+        if (wasReconnecting || connectedAddress == remembered.address) {
+            explicitDisconnect = true
+            client.disconnect()
+        }
+        _snackbar.tryEmit(tr(R.string.connect_device_forgotten))
     }
 
     /**
@@ -486,6 +516,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     name = item.name,
                     requestMtu = _requestMtuOnConnect.value,
                     notifyErrors = true,
+                    subscribeAllCharacteristics = true,
                 )
             } finally {
                 _connectingAddress.value = null
@@ -508,6 +539,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                     name = experiment.deviceName,
                     requestMtu = _requestMtuOnConnect.value,
                     notifyErrors = true,
+                    subscribeAllCharacteristics = true,
                 )
             } finally {
                 _connectingAddress.value = null

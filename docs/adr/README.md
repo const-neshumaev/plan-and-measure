@@ -81,3 +81,4 @@ ADR не нужен для багфиксов, переименований, л�
 | [0052](0052-research-logs-are-explicit-experiment-sessions.md) | Делать журнал исследования явной сессией эксперимента | Accepted | 2026-12-11 |
 | [0053](0053-identify-measurement-protocol-by-device-profile.md) | Определять протокол измерений по профилю устройства | Accepted | 2026-12-12 |
 | [0054](0054-strict-frame-validation-and-bounded-lengths.md) | Жёстко валидировать кадры и ограничивать длины | Accepted | 2026-12-25 |
+| [0055](0055-untrusted-ble-input-and-scoped-subscriptions.md) | Считать BLE-показания недоверенным вводом и ограничить подписки обычной сессии | Accepted | 2026-12-25 |
