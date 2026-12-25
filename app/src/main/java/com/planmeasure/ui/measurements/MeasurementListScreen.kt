@@ -56,6 +56,7 @@ import com.planmeasure.LabViewModel
 import com.planmeasure.R
 import com.planmeasure.export.ExportComposer
 import com.planmeasure.export.ExportScope
+import com.planmeasure.measurements.MAX_MEASUREMENTS_PER_LIST
 import com.planmeasure.measurements.Measurement
 import com.planmeasure.measurements.MeasurementList
 import com.planmeasure.measurements.MeasurementSource
@@ -84,7 +85,7 @@ fun MeasurementListScreen(
     onBack: () -> Unit,
 ) {
     val gattState by labViewModel.gattState.collectAsState()
-    val capturePaused by viewModel.capturePaused.collectAsState()
+    val captureState by viewModel.captureState.collectAsState()
     val lastAddedId by viewModel.lastAddedMeasurementId.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -113,8 +114,8 @@ fun MeasurementListScreen(
     // Collection stops when this screen leaves the composition and while the app is in the
     // background, which scopes device recording to the visible open list (see ADR 0003).
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(capturePaused, lifecycleOwner) {
-        if (capturePaused) return@LaunchedEffect
+    LaunchedEffect(captureState.paused, lifecycleOwner) {
+        if (captureState.paused) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             labViewModel.deviceFrames.collect { frame -> viewModel.onRangefinderFrame(frame) }
         }
@@ -260,9 +261,10 @@ fun MeasurementListScreen(
             item {
                 CaptureBanner(
                     connected = gattState.connected,
-                    paused = capturePaused,
+                    paused = captureState.paused,
+                    limitReached = captureState.limitReached,
                     onConnect = onOpenConnect,
-                    onTogglePause = { viewModel.setCapturePaused(!capturePaused) },
+                    onTogglePause = { viewModel.setCapturePaused(!captureState.paused) },
                 )
             }
 
@@ -364,46 +366,74 @@ fun MeasurementListScreen(
             },
         )
     }
+
+    if (captureState.limitDialogVisible) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissLimitDialog,
+            title = { Text(stringResource(R.string.measurement_limit_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.measurement_limit_text,
+                        MAX_MEASUREMENTS_PER_LIST,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissLimitDialog) {
+                    Text(stringResource(R.string.action_got_it))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun CaptureBanner(
     connected: Boolean,
     paused: Boolean,
+    limitReached: Boolean,
     onConnect: () -> Unit,
     onTogglePause: () -> Unit,
 ) {
     val container = when {
         !connected -> MaterialTheme.colorScheme.surfaceVariant
+        limitReached -> MaterialTheme.colorScheme.tertiaryContainer
         paused -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.primaryContainer
     }
     val content = when {
         !connected -> MaterialTheme.colorScheme.onSurfaceVariant
+        limitReached -> MaterialTheme.colorScheme.onTertiaryContainer
         paused -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
     val title = stringResource(
         when {
             !connected -> R.string.rangefinder_disconnected
+            limitReached -> R.string.measurement_capture_limit
             paused -> R.string.measurement_capture_paused
             else -> R.string.rangefinder_connected
         },
     )
-    val action = stringResource(
-        when {
-            !connected -> R.string.rangefinder_connect
-            paused -> R.string.measurement_capture_resume
-            else -> R.string.measurement_capture_pause
-        },
-    )
+    val actionLabel = when {
+        !connected -> stringResource(R.string.rangefinder_connect)
+        limitReached -> null
+        paused -> stringResource(R.string.measurement_capture_resume)
+        else -> stringResource(R.string.measurement_capture_pause)
+    }
+    val action = when {
+        !connected -> onConnect
+        limitReached -> null
+        else -> onTogglePause
+    }
 
     ConnectBanner(
         title = title,
         containerColor = container,
         contentColor = content,
-        actionLabel = action,
-        onAction = if (connected) onTogglePause else onConnect,
+        actionLabel = actionLabel,
+        onAction = action,
     )
 }
 

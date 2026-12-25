@@ -7,6 +7,14 @@ import kotlinx.serialization.Serializable
 const val MEASUREMENT_LIST_SCHEMA_VERSION = 2
 
 /**
+ * Maximum number of measurements a list accepts.
+ *
+ * Existing documents above this limit stay readable and editable so that no saved data is lost;
+ * no new measurements are added to them until the count drops below the limit.
+ */
+const val MAX_MEASUREMENTS_PER_LIST = 100
+
+/**
  * One named measurement list, stored as `measurements/<id>.json`.
  *
  * The list name lives in the document, so renaming never touches the file: file names stay
