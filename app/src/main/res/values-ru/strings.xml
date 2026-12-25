@@ -465,7 +465,10 @@
     <string name="lab_mode_free">Произвольный эксперимент</string>
     <string name="lab_mode_free_details">Вы сами взаимодействуете с прибором и ставите маркеры.</string>
     <string name="lab_scenario">Сценарий</string>
-    <string name="lab_privacy_note">Запись начинается только когда вы начинаете эксперимент, и останавливается при его завершении. До и после ничего не записывается, MAC-адреса и посторонние устройства не сохраняются.</string>
+    <string name="lab_privacy_note">Запись идёт только во время явного эксперимента; до и после ничего не записывается. Посторонние устройства и MAC-адреса в метаданных, GATT-дереве, шагах и сообщениях журнала исключаются. Сырые hex/ASCII-байты могут содержать идентификаторы прибора; сырые значения Serial Number и System ID скрываются.</string>
+    <string name="lab_connected_title">Устройство уже подключено</string>
+    <string name="lab_connected_hint">Эксперимент начнётся с нового подключения, чтобы в отчёт попал весь handshake.</string>
+    <string name="lab_connected_start">Начать с этим устройством</string>
     <string name="lab_start">Начать</string>
     <string name="lab_finish">Завершить</string>
     <string name="lab_experiment_title">Эксперимент</string>
@@ -527,7 +530,10 @@
     <string name="lab_result_discard_save">Сохранить и выйти</string>
     <string name="lab_result_discard_leave">Выйти</string>
     <string name="lab_result_discard_stay">Остаться</string>
-    <string name="lab_result_details">Отчёт содержит обмен с выбранным прибором, данные приложения и телефона и ваши заметки. MAC-адреса в него не попадают.</string>
+    <string name="lab_result_details">Отчёт содержит обмен с выбранным прибором, данные приложения и телефона и ваши заметки. MAC-адреса в метаданных, GATT-дереве, шагах и сообщениях журнала скрыты. Сырые hex/ASCII-байты остальных характеристик могут содержать идентификаторы, которые вернул прибор, например серийный номер или MAC-адрес; сырые значения Serial Number и System ID исключаются.</string>
+    <string name="lab_report_raw_warning_title">Сырые байты в отчёте</string>
+    <string name="lab_report_raw_warning_text">В отчёт включены сырые hex/ASCII-байты характеристик, кроме Serial Number и System ID. В них могут быть идентификаторы, которые вернул прибор, например серийный номер или MAC-адрес.</string>
+    <string name="lab_report_raw_warning_continue">Продолжить</string>
     <string name="lab_share_subject">Сессия BLE-лаборатории Plan &amp; Measure</string>
 
     <!-- BLE Lab: scenarios -->

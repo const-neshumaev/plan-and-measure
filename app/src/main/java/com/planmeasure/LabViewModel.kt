@@ -20,8 +20,8 @@ import com.planmeasure.ble.ScanDeviceStore
 import com.planmeasure.ble.ScanItem
 import com.planmeasure.logging.LogExporter
 import com.planmeasure.logging.LogKind
-import com.planmeasure.logging.LogSanitizer
 import com.planmeasure.logging.PacketLog
+import com.planmeasure.logging.ReportRawDataPolicy
 import com.planmeasure.logging.ResearchLogSnapshot
 import com.planmeasure.logging.ResearchReportData
 import com.planmeasure.research.ObservationText
@@ -430,7 +430,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 return@withLock false
             }
 
-            if (!client.connect(device)) {
+            if (!client.connect(device, fallbackName = name)) {
                 if (notifyErrors) _snackbar.tryEmit(tr(R.string.error_connection_failed))
                 return@withLock false
             }
@@ -439,6 +439,16 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
             if (!client.discoverServices()) {
                 if (notifyErrors) _snackbar.tryEmit(tr(R.string.error_discovery_failed))
                 return@withLock false
+            }
+            client.resolveDeviceName()
+            activeDeviceName = client.state.value.deviceName ?: activeDeviceName ?: name
+            val resolvedName = client.state.value.deviceName
+            if (resolvedName != null) {
+                val experiment = _experiment.value
+                if (experiment != null && experiment.deviceName.isNullOrBlank()) {
+                    _experiment.value = experiment.copy(deviceName = resolvedName)
+                }
+                if (experiment == null) updateRememberedDeviceName(resolvedName)
             }
             client.resolveMeasurementProtocol()
             if (subscribeAllCharacteristics) {
@@ -452,6 +462,15 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             sessionInProgress = false
         }
+    }
+
+    private fun updateRememberedDeviceName(name: String) {
+        val remembered = _lastDevice.value ?: return
+        val address = client.state.value.deviceAddress ?: return
+        if (remembered.address != address || remembered.name == name) return
+        val updated = remembered.copy(name = name)
+        lastDeviceStorage.save(updated)
+        _lastDevice.value = updated
     }
 
     fun disconnect() {
@@ -489,6 +508,38 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
      * handshake of this device and nothing from the normal measurement session (ADR 0052).
      */
     fun startExperiment(item: ScanItem, mode: ResearchMode, scenarioId: String?) {
+        beginExperiment(
+            address = item.address,
+            deviceName = item.name,
+            mode = mode,
+            scenarioId = scenarioId,
+        )
+    }
+
+    /**
+     * Starts an experiment with the already connected device after reconnecting to it from scratch.
+     *
+     * A connected peripheral usually stops advertising and is absent from scan results, but the
+     * report still needs a fresh connection and full handshake (ADR 0052).
+     */
+    fun startExperimentWithConnectedDevice(mode: ResearchMode, scenarioId: String?) {
+        val state = gattState.value
+        if (!state.connected) return
+        val address = state.deviceAddress ?: return
+        beginExperiment(
+            address = address,
+            deviceName = state.deviceName ?: activeDeviceName,
+            mode = mode,
+            scenarioId = scenarioId,
+        )
+    }
+
+    private fun beginExperiment(
+        address: String,
+        deviceName: String?,
+        mode: ResearchMode,
+        scenarioId: String?,
+    ) {
         if (_experiment.value != null) return
         val scenario = if (mode == ResearchMode.Scenario) {
             ResearchScenarios.byId(scenarioId) ?: return
@@ -515,18 +566,18 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         _experiment.value = ResearchExperiment(
             mode = mode,
             scenario = scenario,
-            deviceName = item.name,
+            deviceName = deviceName,
             startedAt = startedAt,
         )
-        experimentAddress = item.address
+        experimentAddress = address
         _screen.value = LabScreen.Experiment
 
         experimentJob = viewModelScope.launch {
-            _connectingAddress.value = item.address
+            _connectingAddress.value = address
             try {
                 openSession(
-                    address = item.address,
-                    name = item.name,
+                    address = address,
+                    name = deviceName,
                     requestMtu = _requestMtuOnConnect.value,
                     notifyErrors = true,
                     subscribeAllCharacteristics = true,
@@ -634,6 +685,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
                 durationMs = snapshot.endedAt - snapshot.startedAt,
                 mode = experiment.mode,
                 scenarioId = experiment.scenario?.id,
+                hasRawTraffic = ReportRawDataPolicy.hasRetainedRawTraffic(snapshot.entries),
             )
             _experiment.value = null
             experimentAddress = null
@@ -758,9 +810,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         completed: Boolean,
     ): List<Pair<String, String>> {
         val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val device = LogSanitizer.redact(
-            state.deviceName ?: experiment.deviceName ?: "unknown",
-        )
+        val device = state.deviceName ?: experiment.deviceName ?: "unknown"
         val phone = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         return buildList {
             add("format_version" to "1")

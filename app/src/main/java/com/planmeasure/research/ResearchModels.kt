@@ -1,6 +1,7 @@
 package com.planmeasure.research
 
 import androidx.annotation.StringRes
+import com.planmeasure.logging.LogSanitizer
 
 /** How a research experiment is driven. */
 enum class ResearchMode(val reportName: String) {
@@ -72,6 +73,7 @@ data class ResearchResult(
     val durationMs: Long,
     val mode: ResearchMode,
     val scenarioId: String?,
+    val hasRawTraffic: Boolean = false,
     val saved: Boolean = false,
     val shared: Boolean = false,
 )
@@ -96,12 +98,14 @@ object ObservationText {
     }
 }
 
-fun ResearchStepAnswer.toReportLine(): String = buildString {
-    append("# step: ").append(stepId).append(" status=").append(status.name.lowercase())
-    value?.let { append(" value=").append(it.oneLine()) }
-    unit?.let { append(" unit=").append(it.oneLine()) }
-    comment?.let { append(" comment=").append(it.oneLine()) }
-}
+fun ResearchStepAnswer.toReportLine(): String = LogSanitizer.redact(
+    buildString {
+        append("# step: ").append(stepId).append(" status=").append(status.name.lowercase())
+        value?.let { append(" value=").append(it.oneLine()) }
+        unit?.let { append(" unit=").append(it.oneLine()) }
+        comment?.let { append(" comment=").append(it.oneLine()) }
+    },
+)
 
 private fun String.oneLine(): String =
     replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')

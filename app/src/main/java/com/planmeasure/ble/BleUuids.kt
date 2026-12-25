@@ -15,6 +15,9 @@ object BleUuids {
     /** Client Characteristic Configuration Descriptor (0x2902). */
     val CCCD: UUID = UUID.fromString("00002902$BASE_UUID_SUFFIX")
 
+    /** Generic Access Device Name (0x2A00). */
+    val DEVICE_NAME: UUID = UUID.fromString("00002a00$BASE_UUID_SUFFIX")
+
     /** Device Information Service values used only when the GATT profile is ambiguous. */
     val MANUFACTURER_NAME: UUID = UUID.fromString("00002a29$BASE_UUID_SUFFIX")
     val MODEL_NUMBER: UUID = UUID.fromString("00002a24$BASE_UUID_SUFFIX")

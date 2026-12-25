@@ -4,6 +4,7 @@ import android.os.SystemClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +23,8 @@ enum class LogKind {
  * One line of the research log.
  *
  * The payload is stored as pre-formatted hex and ASCII strings so that entries stay
- * immutable, comparable and cheap to render in Compose.
+ * immutable, comparable and cheap to render in Compose. [characteristicUuid] lets the
+ * report exporter apply raw-data rules without parsing the display label.
  */
 data class LogEntry(
     val seq: Long,
@@ -34,6 +36,7 @@ data class LogEntry(
     val size: Int = 0,
     val hex: String? = null,
     val ascii: String? = null,
+    val characteristicUuid: String? = null,
 )
 
 /** Immutable result of one finished research session. */
@@ -113,6 +116,7 @@ class PacketLog {
         source: String,
         message: String,
         data: ByteArray? = null,
+        characteristicUuid: UUID? = null,
     ) {
         synchronized(lock) {
             if (!recording) return
@@ -127,6 +131,7 @@ class PacketLog {
                 size = data?.size ?: 0,
                 hex = data?.let { Hex.encode(it) },
                 ascii = data?.let { Hex.encodeAscii(it) },
+                characteristicUuid = characteristicUuid?.toString(),
             )
             bufferBytes += entrySize(entry)
 

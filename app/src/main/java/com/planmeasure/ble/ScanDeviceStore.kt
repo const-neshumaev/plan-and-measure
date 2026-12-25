@@ -31,13 +31,38 @@ class ScanDeviceStore(
         pruneStale(nowMs)
         if (entries.containsKey(item.address)) {
             // Update in place so rows do not jump while the user is tapping Connect.
-            entries[item.address] = Entry(item, nowMs)
+            entries[item.address] = Entry(merge(entries.getValue(item.address).item, item), nowMs)
             return
         }
         while (entries.size >= maxDevices) {
             if (!evictOne(allowRangefinder = item.looksLikeRangefinder())) return
         }
         entries[item.address] = Entry(item, nowMs)
+    }
+
+    /**
+     * Android may deliver advertising and scan-response payloads as separate results for one
+     * address. Keep fields that a sparse follow-up packet did not repeat.
+     */
+    private fun merge(existing: ScanItem, incoming: ScanItem): ScanItem =
+        existing.copy(
+            name = mergeName(existing.name, incoming.name),
+            rssi = incoming.rssi,
+            serviceUuids = (existing.serviceUuids + incoming.serviceUuids)
+                .distinct()
+                .take(MAX_SERVICE_UUIDS_PER_DEVICE),
+            manufacturer = incoming.manufacturer?.takeIf { it.isNotBlank() }
+                ?: existing.manufacturer,
+            raw = incoming.raw?.takeIf { it.isNotEmpty() } ?: existing.raw,
+            connectable = existing.connectable || incoming.connectable,
+        )
+
+    private fun mergeName(existing: String?, incoming: String?): String? {
+        val next = incoming?.takeIf { it.isNotBlank() } ?: return existing
+        if (existing != null && existing.length > next.length && existing.startsWith(next)) {
+            return existing
+        }
+        return next
     }
 
     /** Removes devices not seen for at least [staleAfterMs]; returns true when anything changed. */
@@ -78,5 +103,6 @@ class ScanDeviceStore(
     companion object {
         const val DEFAULT_MAX_DEVICES = 200
         const val DEFAULT_STALE_AFTER_MS = 20_000L
+        private const val MAX_SERVICE_UUIDS_PER_DEVICE = 64
     }
 }
