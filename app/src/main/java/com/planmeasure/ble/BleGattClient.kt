@@ -1,5 +1,6 @@
 package com.planmeasure.ble
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -125,12 +126,14 @@ class BleGattClient(
         closeCurrent()
     }
 
+    @SuppressLint("MissingPermission")
     suspend fun requestMtu(mtu: Int = 517): Int? {
         val current = gatt ?: return null
         val result = runOp(GattOp.MTU, timeoutMs = 5_000L) { current.requestMtu(mtu) }
         return result as? Int
     }
 
+    @SuppressLint("MissingPermission")
     suspend fun discoverServices(): Boolean {
         val current = gatt ?: return false
         val result = runOp(GattOp.SERVICES) { current.discoverServices() }
@@ -220,6 +223,7 @@ class BleGattClient(
             .ifEmpty { null }
     }
 
+    @SuppressLint("MissingPermission")
     suspend fun readCharacteristic(chUuid: UUID): ByteArray? {
         val current = gatt ?: return null
         val characteristic = findCharacteristic(chUuid) ?: run {
@@ -230,6 +234,7 @@ class BleGattClient(
         return result as? ByteArray
     }
 
+    @SuppressLint("MissingPermission")
     suspend fun writeCharacteristic(
         chUuid: UUID,
         value: ByteArray,
@@ -280,6 +285,7 @@ class BleGattClient(
         return written
     }
 
+    @SuppressLint("MissingPermission")
     suspend fun setNotifications(chUuid: UUID, enabled: Boolean): Boolean {
         val current = gatt ?: return false
         val characteristic = findCharacteristic(chUuid) ?: run {
@@ -380,6 +386,12 @@ class BleGattClient(
         return success
     }
 
+    /**
+     * Runs one serialized GATT operation and converts a revoked permission into a logged failure.
+     *
+     * Callers suppress MissingPermission locally because Lint does not follow the
+     * SecurityException catch into lambdas passed to this wrapper.
+     */
     private suspend fun runOp(
         op: GattOp,
         timeoutMs: Long = OP_TIMEOUT_MS,

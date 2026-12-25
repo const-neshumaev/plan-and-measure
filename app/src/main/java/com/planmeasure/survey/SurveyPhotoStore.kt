@@ -15,15 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** Directory of survey documents, relative to the app files directory. */
-const val SURVEY_DATA_DIRECTORY = "surveys"
-
-/** Directory of survey photos, relative to the app files directory and visible to FileProvider. */
-const val SURVEY_PHOTOS_DIRECTORY = "surveys/photos"
-
-/** File of the photo that belongs to the survey with [id]; the name is derived, not stored. */
-fun surveyPhotoFile(directory: File, id: String): File = File(directory, "$id.jpg")
-
 /** Photo directory under the app files directory, used by screens that only read a thumbnail. */
 fun surveyPhotoDirectory(context: Context): File =
     File(context.filesDir, SURVEY_PHOTOS_DIRECTORY)
@@ -46,12 +37,13 @@ class SurveyPhotoStore(context: Context, private val directory: File) {
 
     fun prepare() {
         directory.mkdirs()
+        deleteSurveyPhotoTempFiles(directory)
     }
 
     fun fileFor(id: String): File = surveyPhotoFile(directory, id)
 
     /** Target the system camera app writes to; declared for FileProvider in `file_paths.xml`. */
-    fun cameraTargetFor(id: String): File = File(directory, "$id.camera.jpg")
+    fun cameraTargetFor(id: String): File = surveyCameraTargetFile(directory, id)
 
     /**
      * Creates an empty camera target before the capture intent is launched.
@@ -61,7 +53,8 @@ class SurveyPhotoStore(context: Context, private val directory: File) {
      * reachable for both modes; the camera truncates and overwrites it.
      */
     fun prepareCameraTarget(id: String): File {
-        prepare()
+        // Do not sweep temporary replacements here: an import may still be writing one.
+        directory.mkdirs()
         val target = cameraTargetFor(id)
         target.delete()
         runCatching { target.createNewFile() }
@@ -74,8 +67,7 @@ class SurveyPhotoStore(context: Context, private val directory: File) {
     fun hasPhoto(id: String): Boolean = fileFor(id).isFile
 
     fun delete(id: String) {
-        fileFor(id).delete()
-        cameraTargetFor(id).delete()
+        deleteSurveyPhotoFiles(directory, id)
     }
 
     /** Copies a gallery image into app storage, normalizing orientation and size. */
@@ -153,7 +145,7 @@ class SurveyPhotoStore(context: Context, private val directory: File) {
     private fun save(surveyId: String, bitmap: Bitmap, source: SurveyPhotoSource): SurveyPhoto? {
         directory.mkdirs()
         val target = fileFor(surveyId)
-        val temp = File(directory, "$surveyId.jpg.tmp")
+        val temp = surveyPhotoTempFile(directory, surveyId)
         val written = runCatching {
             FileOutputStream(temp).use { stream ->
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, stream))

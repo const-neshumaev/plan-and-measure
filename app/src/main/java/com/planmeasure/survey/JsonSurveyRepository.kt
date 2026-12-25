@@ -41,6 +41,11 @@ class JsonSurveyRepository(
                 val document = readDocument(file) ?: return@forEach
                 documents[document.id] = document
             }
+            photoDirectory?.let { directory ->
+                deleteOrphanSurveyCameraTargets(directory) { id ->
+                    isValidId(id) && store.hasAnyVersion(store.fileFor(id))
+                }
+            }
             publishLocked()
         }
     }
@@ -102,10 +107,7 @@ class JsonSurveyRepository(
         mutex.withLock {
             if (!isValidId(id)) return@withLock
             store.delete(id)
-            photoDirectory?.let { directory ->
-                File(directory, "$id.jpg").delete()
-                File(directory, "$id.camera.jpg").delete()
-            }
+            photoDirectory?.let { directory -> deleteSurveyPhotoFiles(directory, id) }
             documents.remove(id)
             publishLocked()
         }
