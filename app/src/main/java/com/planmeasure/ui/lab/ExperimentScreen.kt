@@ -906,7 +906,7 @@ private data class PendingWrite(
 )
 
 private data class QuickUnit(
-    @StringRes val labelRes: Int,
+    @param:StringRes val labelRes: Int,
     val value: String,
 )
 

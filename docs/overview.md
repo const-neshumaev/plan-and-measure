@@ -30,7 +30,7 @@ Instrumax Sniper 80 Plus или вручную. Это не BIM и не CAD: п�
 
 ## Стек
 
-Kotlin, Jetpack Compose, Material 3, MVVM. `minSdk 24`, `compileSdk 34`, `targetSdk 34`. Хранение —
+Kotlin, Jetpack Compose, Material 3, MVVM. `minSdk 24`, `compileSdk 36`, `targetSdk 36`. Хранение —
 `kotlinx.serialization` в локальных JSON-документах. Сборка, запуск и структура проекта описаны в
 `README.md`.
 

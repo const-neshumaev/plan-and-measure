@@ -218,9 +218,9 @@ private fun ConnectionCard(
 
 private data class SectionTileData(
     val section: HomeSection,
-    @DrawableRes val icon: Int,
-    @StringRes val title: Int,
-    @StringRes val subtitle: Int,
+    @param:DrawableRes val icon: Int,
+    @param:StringRes val title: Int,
+    @param:StringRes val subtitle: Int,
     val container: Color,
     val content: Color,
 )
