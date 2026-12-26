@@ -69,6 +69,12 @@
 
 ## Инфраструктура и качество
 
+- Обновить Kotlin 2.2.10 → 2.5.0 (плагины Compose и serialization обновляются вместе с ним)
+  следующей итерацией после CI/Dependabot. Это закрывает принятый риск `GHSA-r937-wjx7-w2jp` в
+  Kotlin Gradle Plugin: после обновления убрать его `ignore` из
+  `tools/sca/osv-scanner-buildscript.toml` и обновить `docs/sca.md`. Нужны `testDebugUnitTest`,
+  `assembleDebug`, `assembleRelease`, `bundleRelease`, `lintRelease` и проверка на Xiaomi 11T;
+  Compose BOM, core-ktx и kotlinx-serialization не трогать.
 - Расширять юнит-тесты на чистые функции по мере роста геометрии и протокола; кодек кадров обязан опираться на дампы из журнала экспериментов.
 - Проверить BLE, фоновое сканирование и edge-to-edge на физическом устройстве с Android 15/16: при
   `targetSdk 36` поведение проверено на эмуляторе API 36 и Xiaomi 11T (Android 14), но реальный

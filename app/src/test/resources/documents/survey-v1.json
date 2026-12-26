@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "4d5e6f70-8a91-4b02-c3d4-e5f60718293a",
+  "name": "Гостиная, фото от окна",
+  "unit": "CENTIMETERS",
+  "createdAt": 1730000000000,
+  "updatedAt": 1730000400000,
+  "photo": {
+    "width": 2048,
+    "height": 1536,
+    "source": "CAMERA",
+    "importedAt": 1730000300000
+  },
+  "segments": [
+    {
+      "id": "s1",
+      "start": {
+        "x": 120.0,
+        "y": 400.0
+      },
+      "end": {
+        "x": 780.0,
+        "y": 360.0
+      },
+      "dimension": {
+        "valueMm": "3200",
+        "source": "RANGFINDER",
+        "updatedAt": 1730000350000,
+        "comment": "Стена с окном"
+      }
+    },
+    {
+      "id": "s2",
+      "start": {
+        "x": 780.0,
+        "y": 360.0
+      },
+      "end": {
+        "x": 780.0,
+        "y": 900.0
+      },
+      "dimension": null
+    }
+  ]
+}

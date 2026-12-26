@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 2,
+  "id": "9e1f0c2a-7b3d-4c5e-8f60-112233445566",
+  "name": "Кухня",
+  "createdAt": 1730100000000,
+  "updatedAt": 1730100300000,
+  "heightMm": "2700",
+  "base": {
+    "schemaVersion": 7,
+    "id": "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
+    "name": "Кухня",
+    "unit": "METERS",
+    "createdAt": 1730100000000,
+    "updatedAt": 1730100000000,
+    "world": {
+      "width": 200.0,
+      "height": 280.0
+    },
+    "mmPerUnit": 500.0,
+    "scaleEdgeId": "e1",
+    "nodes": [
+      {
+        "id": "a1",
+        "x": 2.0,
+        "y": 2.0
+      },
+      {
+        "id": "a2",
+        "x": 6.0,
+        "y": 2.0
+      },
+      {
+        "id": "a3",
+        "x": 6.0,
+        "y": 5.0
+      },
+      {
+        "id": "a4",
+        "x": 2.0,
+        "y": 5.0
+      }
+    ],
+    "contours": [
+      {
+        "id": "c1",
+        "edges": [
+          {
+            "id": "e1",
+            "startNodeId": "a1",
+            "endNodeId": "a2",
+            "dimension": {
+              "valueMm": "2000",
+              "source": "MANUAL",
+              "updatedAt": 1730100050000
+            }
+          },
+          {
+            "id": "e2",
+            "startNodeId": "a2",
+            "endNodeId": "a3",
+            "dimension": null
+          },
+          {
+            "id": "e3",
+            "startNodeId": "a3",
+            "endNodeId": "a4",
+            "dimension": null
+          },
+          {
+            "id": "e4",
+            "startNodeId": "a4",
+            "endNodeId": "a1",
+            "dimension": null
+          }
+        ]
+      }
+    ],
+    "calculations": [
+      {
+        "id": "base-calc1",
+        "name": "Площадь пола",
+        "kind": "AREA",
+        "contourId": "c1",
+        "edgeIds": [
+          "e1",
+          "e2",
+          "e3",
+          "e4"
+        ],
+        "subtractHoles": true,
+        "createdAt": 1730100060000,
+        "comment": "Основание"
+      }
+    ]
+  },
+  "openings": [
+    {
+      "id": "o1",
+      "edgeId": "e1",
+      "kind": "WINDOW",
+      "offsetMm": "1200",
+      "bottomMm": "900",
+      "widthMm": "1400",
+      "heightMm": "1500",
+      "comment": "Во двор",
+      "sides": {
+        "top": {
+          "valueMm": "1410",
+          "updatedAt": 1730100100000
+        },
+        "bottom": {
+          "valueMm": "1400",
+          "updatedAt": 1730100110000
+        },
+        "left": {
+          "valueMm": "1495",
+          "updatedAt": 1730100120000
+        },
+        "right": null
+      }
+    }
+  ],
+  "calculations": [
+    {
+      "id": "calc1",
+      "name": "Стены кухни",
+      "kind": "WALLS",
+      "edgeIds": [
+        "e1",
+        "e2"
+      ],
+      "subtractOpenings": true,
+      "createdAt": 1730100200000,
+      "comment": "Без окна"
+    },
+    {
+      "id": "calc2",
+      "name": "Потолок",
+      "kind": "CEILING",
+      "edgeIds": [],
+      "subtractOpenings": false,
+      "createdAt": 1730100210000,
+      "comment": ""
+    }
+  ]
+}

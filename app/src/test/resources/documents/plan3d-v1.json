@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "8d7c6b5a-4f3e-4d2c-9b1a-0f9e8d7c6b5a",
+  "name": "Санузел",
+  "createdAt": 1730100000000,
+  "updatedAt": 1730100300000,
+  "heightMm": "2500",
+  "base": {
+    "schemaVersion": 6,
+    "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    "name": "Санузел",
+    "unit": "CENTIMETERS",
+    "createdAt": 1730100000000,
+    "updatedAt": 1730100000000,
+    "world": {
+      "width": 200.0,
+      "height": 280.0
+    },
+    "mmPerUnit": 500.0,
+    "scaleEdgeId": "e1",
+    "nodes": [
+      {
+        "id": "a1",
+        "x": 2.0,
+        "y": 2.0
+      },
+      {
+        "id": "a2",
+        "x": 6.0,
+        "y": 2.0
+      }
+    ],
+    "contours": [
+      {
+        "id": "c1",
+        "edges": [
+          {
+            "id": "e1",
+            "startNodeId": "a1",
+            "endNodeId": "a2",
+            "dimension": {
+              "valueMm": "2000",
+              "source": "MANUAL",
+              "updatedAt": 1730100050000
+            }
+          }
+        ]
+      }
+    ],
+    "calculations": [
+      {
+        "id": "base-calc1",
+        "name": "Стены",
+        "kind": "LENGTH",
+        "contourId": null,
+        "edgeIds": [
+          "e1"
+        ],
+        "subtractHoles": false,
+        "createdAt": 1730100060000
+      }
+    ]
+  },
+  "openings": [
+    {
+      "id": "o1",
+      "edgeId": "e1",
+      "kind": "DOOR",
+      "offsetMm": "300",
+      "bottomMm": "0",
+      "widthMm": "800",
+      "heightMm": "2100",
+      "comment": "Входная"
+    }
+  ],
+  "calculations": [
+    {
+      "id": "calc1",
+      "name": "Стены санузла",
+      "kind": "WALLS",
+      "edgeIds": [],
+      "subtractOpenings": true,
+      "createdAt": 1730100200000,
+      "comment": ""
+    }
+  ]
+}
