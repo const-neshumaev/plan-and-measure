@@ -69,12 +69,10 @@
 
 ## Инфраструктура и качество
 
-- Обновить Kotlin 2.2.10 → 2.5.0 (плагины Compose и serialization обновляются вместе с ним)
-  следующей итерацией после CI/Dependabot. Это закрывает принятый риск `GHSA-r937-wjx7-w2jp` в
-  Kotlin Gradle Plugin: после обновления убрать его `ignore` из
-  `tools/sca/osv-scanner-buildscript.toml` и обновить `docs/sca.md`. Нужны `testDebugUnitTest`,
-  `assembleDebug`, `assembleRelease`, `bundleRelease`, `lintRelease` и проверка на Xiaomi 11T;
-  Compose BOM, core-ktx и kotlinx-serialization не трогать.
+- Обновить AGP 9.5.3 → 9.6.x после выхода стабильной версии: AGP 9.6 переводит встроенную
+  поддержку Kotlin на KGP 2.5.0 по умолчанию и должен вернуть связку в официально поддерживаемый
+  диапазон Kotlin (сейчас Kotlin 2.5.0 полностью поддерживается с AGP до 9.4.1 и Gradle до 9.8.1;
+  см. `docs/sca.md`). На 2026-12-26 AGP 9.6 доступен только как RC.
 - Расширять юнит-тесты на чистые функции по мере роста геометрии и протокола; кодек кадров обязан опираться на дампы из журнала экспериментов.
 - Проверить BLE, фоновое сканирование и edge-to-edge на физическом устройстве с Android 15/16: при
   `targetSdk 36` поведение проверено на эмуляторе API 36 и Xiaomi 11T (Android 14), но реальный

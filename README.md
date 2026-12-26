@@ -13,7 +13,7 @@ Android-приложение для лазерного дальномера **In
 - Kotlin, Jetpack Compose, Material 3, MVVM.
 - `minSdk 24`, `compileSdk 36`, `targetSdk 36`; проверяется на Xiaomi 11T (Android 14) и эмуляторах
   Android 7 (API 24) и Android 16 (API 36).
-- Gradle 9.9.4, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM 2024.06.00,
+- Gradle 9.9.4, AGP 9.5.3, Kotlin 2.5.0 (встроенная поддержка Kotlin в AGP), Compose BOM 2024.06.00,
   kotlinx.serialization 1.7.3.
 
 ## Требования

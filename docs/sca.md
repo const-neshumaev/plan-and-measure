@@ -41,10 +41,10 @@ SCA (Software Composition Analysis, анализ состава ПО) прове
 
 ## Проверка от 2026-12-26
 
-- **Дата и время:** 2026-12-26, 11:53 UTC (14:53 Europe/Minsk).
+- **Дата и время:** 2026-12-26, 13:49 UTC (16:49 Europe/Minsk).
 - **Инструмент:** OSV-Scanner 2.8.1 (`osv-scalibr` 0.5.4, commit `1ee9155`), живая база OSV.dev
   (фиксированной версии базы нет; состояние зафиксировано датой и временем запроса).
-- **Среда:** JDK 19 (Temurin 19.0.2), Gradle 9.9.4, AGP 9.5.3, Kotlin 2.2.10, `compileSdk` и
+- **Среда:** JDK 19 (Temurin 19.0.2), Gradle 9.9.4, AGP 9.5.3, Kotlin 2.5.0, `compileSdk` и
   `targetSdk` 36, `minSdk` 24.
 - **Область и результат:**
 
@@ -53,9 +53,9 @@ SCA (Software Composition Analysis, анализ состава ПО) прове
 | `releaseRuntimeClasspath` (APK/AAB, с транзитивными) | 57 | 0 |
 | `releaseCompileClasspath` | 44 | 0 |
 | `unitTestRuntimeClasspath` (логический граф, включая runtime, JUnit и Hamcrest) | 88 | 0 |
-| buildscript classpath (AGP, Kotlin, плагины и Gradle 9.9.4) | 112 | 9 в 7 пакетах, все приняты |
+| buildscript classpath (AGP, Kotlin, плагины и Gradle 9.9.4) | 110 | 8 в 6 пакетах, все приняты |
 
-Прямые зависимости приложения в этой итерации не менялись: `androidx.core:core-ktx` 1.13.1,
+Прямые зависимости приложения не менялись: `androidx.core:core-ktx` 1.13.1,
 `androidx.lifecycle:*` 2.8.7, `androidx.activity:activity-compose` 1.9.3, Compose BOM 2024.06.00
 (Compose 1.6.8, Material3 1.2.1), `kotlinx-serialization-json` 1.7.3,
 `androidx.exifinterface:exifinterface` 1.3.7; тестовая — `junit:junit` 4.13.2.
@@ -79,11 +79,30 @@ SHA-256 дистрибутива и wrapper jar закреплены и свер
 обновления прошли `testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `bundleRelease` и
 `lintRelease` (0 ошибок, 43 предупреждения).
 
+### Исправлено: Kotlin 2.2.10 → 2.5.0
+
+Kotlin Gradle Plugin 2.2.10 был затронут `GHSA-r937-wjx7-w2jp` (CVE-2026-53914, moderate):
+небезопасная десериализация в метаданных build cache позволяет выполнить код. По базе OSV
+уязвимость исправлена в 2.4.20-Beta1. Kotlin обновлён до 2.5.0 — последней стабильной версии на
+дату проверки; плагины Compose и serialization обновлены вместе с ним. KGP 2.5.0 подключён в
+buildscript classpath выравниванием версий Gradle: AGP 9.5.3 поставляет KGP 2.2.10 как
+минимальную версию встроенной поддержки Kotlin и принимает объявленный KGP 2.2.10 или новее.
+
+Запись `GHSA-r937-wjx7-w2jp` удалена из `tools/sca/osv-scanner-buildscript.toml`. После
+обновления прошли `testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `bundleRelease` и
+`lintRelease` (0 ошибок, 41 предупреждение). Debug-сборка установлена на Xiaomi 11T, `MainActivity`
+объявлен resumed и работает без падений в `logcat` (устройство было заблокировано, поэтому
+установка, запуск Activity и отсутствие падений проверены без ручного обхода экранов).
+Комбинация Kotlin 2.5.0 с Gradle 9.9.4 и AGP 9.5.3 выходит за официально полностью
+поддерживаемый диапазон Kotlin (Gradle 8.14–9.8.1, AGP 8.8.2–9.4.1): на дату проверки AGP 9.6,
+который переходит на KGP 2.5.0 по умолчанию, ещё не стабилен. Возврат к поддерживаемой
+комбинации добавлен в `docs/roadmap.md`.
+
 ### Принятые риски в buildscript classpath
 
 Эти пакеты не попадают в APK, не обрабатывают недоверенный ввод при обычной сборке и приходят
-транзитивно через AGP 9.5.3 (последнюю стабильную на дату проверки) или Kotlin plugin 2.2.10.
-Риск принят до следующего планового обновления AGP/Kotlin:
+транзитивно через AGP 9.5.3 (последнюю стабильную на дату проверки). Риск принят до следующего
+планового обновления AGP:
 
 | Пакет | Версия | Advisories | Решение |
 |---|---|---|---|
@@ -93,10 +112,9 @@ SHA-256 дистрибутива и wrapper jar закреплены и свер
 | `com.google.guava:guava` | 33.4.0-jre | `GHSA-xxph-c9ww-hj94` (high) | OOM при Java-десериализации недоверенных данных; в сборке такой десериализации нет |
 | `org.jdom:jdom2` | 2.0.6 | `GHSA-2363-cqg2-863c` (high) | XXE в `SAXBuilder`; разбираются только контролируемые нами XML проекта |
 | `org.bitbucket.b_c:jose4j` | 0.9.5 | `GHSA-3677-xxcr-wjqv` (high) | DoS через сжатый JWE; внешние JWE в сборке не обрабатываются |
-| `org.jetbrains.kotlin:kotlin-gradle-plugin` | 2.2.10 | `GHSA-r937-wjx7-w2jp` (moderate) | Небезопасная десериализация в Kotlin build cache; `org.gradle.caching` не включён, удалённый кэш не используется. Обновление Kotlin запланировано следующей итерацией (`docs/roadmap.md`) |
 
-Эти 9 ID перечислены в `tools/sca/osv-scanner-buildscript.toml` с `effectiveUntil = 2027-03-31`.
-После этой даты SCA снова начнёт падать до пересмотра рисков или обновления AGP/Kotlin.
+Эти 8 ID перечислены в `tools/sca/osv-scanner-buildscript.toml` с `effectiveUntil = 2027-03-31`.
+После этой даты SCA снова начнёт падать до пересмотра рисков или обновления AGP.
 
 ### Лицензии
 

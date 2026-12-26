@@ -87,7 +87,7 @@ class Plan3dViewModel(app: Application) : AndroidViewModel(app) {
                     val fittedBase = PlanEditing.fitWorldToDrawing(document.base)
                     val fitted = if (fittedBase !== document.base) {
                         document.copy(base = fittedBase)
-                            .also { runCatching { repository.update(it) } }
+                            .also { val _ = runCatching { repository.update(it) } }
                     } else {
                         document
                     }

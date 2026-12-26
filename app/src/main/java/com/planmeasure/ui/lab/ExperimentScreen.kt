@@ -137,7 +137,7 @@ fun ExperimentScreen(viewModel: LabViewModel) {
     if (showObservation) {
         val step = experiment?.currentStep
         val forStep = observationForStep && step?.kind == ResearchStepKind.OBSERVATION
-        val stepPrompt = if (forStep) step?.promptRes else null
+        val stepPrompt = if (forStep) step.promptRes else null
         ObservationDialog(
             title = stringResource(
                 if (forStep) R.string.lab_observation_title else R.string.lab_marker_title,
