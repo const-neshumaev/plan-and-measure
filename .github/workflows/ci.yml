@@ -47,13 +47,15 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --console=plain
+        run: bash tools/ci/retry.sh ./gradlew testDebugUnitTest --console=plain
 
       - name: Run release lint
-        run: ./gradlew lintRelease --console=plain
+        run: bash tools/ci/retry.sh ./gradlew lintRelease --console=plain
 
       - name: Build debug and release artifacts
-        run: ./gradlew assembleDebug assembleRelease bundleRelease --console=plain
+        run: |
+          bash tools/ci/retry.sh \
+            ./gradlew assembleDebug assembleRelease bundleRelease --console=plain
 
   sca:
     name: SCA
@@ -81,11 +83,15 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Generate dependency SBOMs
-        run: ./gradlew -I tools/sca/generate-sboms.gradle :app:generateScaSboms -PscaOutDir=build/sca/sbom --console=plain
+        run: |
+          bash tools/ci/retry.sh \
+            ./gradlew -I tools/sca/generate-sboms.gradle :app:generateScaSboms \
+            -PscaOutDir=build/sca/sbom --console=plain
 
       - name: Install OSV-Scanner
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+          curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused \
+            -o "$RUNNER_TEMP/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
@@ -93,13 +99,13 @@ jobs:
 
       - name: Scan shipped and test dependencies
         run: |
-          osv-scanner scan source \
+          bash tools/ci/retry.sh osv-scanner scan source \
             -L build/sca/sbom/releaseRuntimeClasspath.cdx.json \
             -L build/sca/sbom/releaseCompileClasspath.cdx.json \
             -L build/sca/sbom/unitTestRuntimeClasspath.cdx.json
 
       - name: Scan build tooling and Gradle wrapper
         run: |
-          osv-scanner scan source \
+          bash tools/ci/retry.sh osv-scanner scan source \
             --config tools/sca/osv-scanner-buildscript.toml \
             -L build/sca/sbom/buildscriptClasspath.cdx.json

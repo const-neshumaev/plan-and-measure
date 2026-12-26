@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 7,
+  "id": "2b3c4d5e-6f70-4a81-b2c3-d4e5f6071829",
+  "name": "Гостиная",
+  "unit": "CENTIMETERS",
+  "createdAt": 1730000000000,
+  "updatedAt": 1730000200000,
+  "world": {
+    "width": 240.0,
+    "height": 320.0
+  },
+  "mmPerUnit": 533.333333,
+  "scaleEdgeId": "e1",
+  "nodes": [
+    {
+      "id": "a1",
+      "x": 2.0,
+      "y": 2.0
+    },
+    {
+      "id": "a2",
+      "x": 8.0,
+      "y": 2.0
+    },
+    {
+      "id": "a3",
+      "x": 8.0,
+      "y": 7.5
+    },
+    {
+      "id": "a4",
+      "x": 2.0,
+      "y": 7.5
+    }
+  ],
+  "contours": [
+    {
+      "id": "c1",
+      "edges": [
+        {
+          "id": "e1",
+          "startNodeId": "a1",
+          "endNodeId": "a2",
+          "dimension": {
+            "valueMm": "3200",
+            "source": "MANUAL",
+            "updatedAt": 1730000150000
+          }
+        },
+        {
+          "id": "e2",
+          "startNodeId": "a2",
+          "endNodeId": "a3",
+          "dimension": {
+            "valueMm": "2935.5",
+            "source": "RANGFINDER",
+            "updatedAt": 1730000160000
+          }
+        },
+        {
+          "id": "e3",
+          "startNodeId": "a3",
+          "endNodeId": "a4",
+          "dimension": null
+        },
+        {
+          "id": "e4",
+          "startNodeId": "a4",
+          "endNodeId": "a1",
+          "dimension": null
+        }
+      ]
+    }
+  ],
+  "calculations": [
+    {
+      "id": "calc1",
+      "name": "Площадь пола",
+      "kind": "AREA",
+      "contourId": "c1",
+      "edgeIds": [
+        "e1",
+        "e2",
+        "e3",
+        "e4"
+      ],
+      "subtractHoles": true,
+      "createdAt": 1730000180000,
+      "comment": "Без вырезов"
+    },
+    {
+      "id": "calc2",
+      "name": "Плинтус",
+      "kind": "LENGTH",
+      "contourId": null,
+      "edgeIds": [
+        "e1",
+        "e2"
+      ],
+      "subtractHoles": false,
+      "createdAt": 1730000190000,
+      "comment": ""
+    }
+  ]
+}

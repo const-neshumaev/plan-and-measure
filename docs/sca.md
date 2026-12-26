@@ -32,7 +32,12 @@ SCA (Software Composition Analysis, анализ состава ПО) прове
   каждом PR и push в `main`. Job `SCA` строит SBOM скриптом `tools/sca/generate-sboms.gradle` и
   проверяет runtime, compile, unit-test и buildscript с Gradle wrapper через OSV-Scanner.
   Принятые риски buildscript перечислены в `tools/sca/osv-scanner-buildscript.toml` с датой
-  пересмотра. Dependabot еженедельно проверяет Gradle-зависимости и GitHub Actions.
+  пересмотра. Для устойчивости к разовым сетевым сбоям Gradle-шаги и вызовы OSV-Scanner
+  повторяются один раз через `tools/ci/retry.sh`, а скачивание OSV-Scanner идёт с `curl --retry`.
+  Dependabot alerts и security updates включены в настройках репозитория; version updates для
+  Gradle отключены (`open-pull-requests-limit: 0`), чтобы major-обновления Android и Compose
+  проверялись отдельным решением. GitHub Actions обновляются еженедельно одной группой, лимит —
+  2 открытых PR.
 
 ## Проверка от 2026-12-26
 
@@ -88,7 +93,7 @@ SHA-256 дистрибутива и wrapper jar закреплены и свер
 | `com.google.guava:guava` | 33.4.0-jre | `GHSA-xxph-c9ww-hj94` (high) | OOM при Java-десериализации недоверенных данных; в сборке такой десериализации нет |
 | `org.jdom:jdom2` | 2.0.6 | `GHSA-2363-cqg2-863c` (high) | XXE в `SAXBuilder`; разбираются только контролируемые нами XML проекта |
 | `org.bitbucket.b_c:jose4j` | 0.9.5 | `GHSA-3677-xxcr-wjqv` (high) | DoS через сжатый JWE; внешние JWE в сборке не обрабатываются |
-| `org.jetbrains.kotlin:kotlin-gradle-plugin` | 2.2.10 | `GHSA-r937-wjx7-w2jp` (moderate) | Небезопасная десериализация в Kotlin build cache; `org.gradle.caching` не включён, удалённый кэш не используется. Обновление Kotlin — отдельное решение |
+| `org.jetbrains.kotlin:kotlin-gradle-plugin` | 2.2.10 | `GHSA-r937-wjx7-w2jp` (moderate) | Небезопасная десериализация в Kotlin build cache; `org.gradle.caching` не включён, удалённый кэш не используется. Обновление Kotlin запланировано следующей итерацией (`docs/roadmap.md`) |
 
 Эти 9 ID перечислены в `tools/sca/osv-scanner-buildscript.toml` с `effectiveUntil = 2027-03-31`.
 После этой даты SCA снова начнёт падать до пересмотра рисков или обновления AGP/Kotlin.
