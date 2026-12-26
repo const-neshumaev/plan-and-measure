@@ -13,7 +13,7 @@ Android-приложение для лазерного дальномера **In
 - Kotlin, Jetpack Compose, Material 3, MVVM.
 - `minSdk 24`, `compileSdk 36`, `targetSdk 36`; проверяется на Xiaomi 11T (Android 14) и эмуляторах
   Android 7 (API 24) и Android 16 (API 36).
-- Gradle 9.6.0, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM 2024.06.00,
+- Gradle 9.9.4, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM 2024.06.00,
   kotlinx.serialization 1.7.3.
 
 ## Требования
@@ -33,7 +33,7 @@ Android-приложение для лазерного дальномера **In
 ## Сборка
 
 1. Открыть папку проекта в Android Studio.
-2. Дождаться Sync: Studio сама скачает Gradle 9.6.0 и зависимости, при необходимости предложит установить Android SDK Platform 36 и Build Tools 36.0.0.
+2. Дождаться Sync: Studio сама скачает Gradle 9.9.4 и зависимости, при необходимости предложит установить Android SDK Platform 36 и Build Tools 36.0.0.
 3. Запустить на телефоне: `Run 'app'`.
 
 Через командную строку (нужны JDK 17–26, Android SDK и env `JAVA_HOME`, указывающий на этот JDK):
@@ -82,6 +82,7 @@ app/src/main/res/
 - `docs/architecture.md` — архитектура, владение состоянием и точки входа.
 - `docs/domain-model.md` — доменная модель и форматы хранения.
 - `docs/roadmap.md` — будущие планы и отложенные идеи.
+- `docs/sca.md` — политика SCA, последняя проверка зависимостей и лицензий.
 - `docs/adr/` — архитектурные решения и причины их принятия.
 - `docs/protocol-research/` — методика, спецификация и журнал экспериментов.
 - `AGENTS.md` — правила работы с репозиторием для ИИ-агента.
