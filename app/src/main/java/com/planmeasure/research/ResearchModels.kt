@@ -30,13 +30,13 @@ enum class ResearchStepStatus {
 data class ResearchStep(
     val id: String,
     val kind: ResearchStepKind,
-    @StringRes val promptRes: Int,
+    @param:StringRes val promptRes: Int,
 )
 
 data class ResearchScenario(
     val id: String,
-    @StringRes val titleRes: Int,
-    @StringRes val descriptionRes: Int,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descriptionRes: Int,
     val steps: List<ResearchStep>,
 )
 

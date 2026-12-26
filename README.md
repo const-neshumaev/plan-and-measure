@@ -11,29 +11,32 @@ Android-приложение для лазерного дальномера **In
 ## Стек
 
 - Kotlin, Jetpack Compose, Material 3, MVVM.
-- `minSdk 24`, `compileSdk 34`, `targetSdk 34`; проверяется на Xiaomi 11T (Android 14).
-- Gradle 8.7, AGP 8.5.2, Kotlin 2.0.21, Compose BOM 2024.06.00, kotlinx.serialization 1.7.3.
+- `minSdk 24`, `compileSdk 36`, `targetSdk 36`; проверяется на Xiaomi 11T (Android 14) и эмуляторах
+  Android 7 (API 24) и Android 16 (API 36).
+- Gradle 9.6.0, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM 2024.06.00,
+  kotlinx.serialization 1.7.3.
 
 ## Требования
 
 - Android Studio (актуальная версия) — она принесёт JDK 17+ и Android SDK.
 - Телефон с BLE и Android 7.0+ (проверяем на Xiaomi 11T, Android 14).
 - Дальномер с включённым Bluetooth-режимом.
-- Для Gradle нужен JDK 17–21. Встроенный в новые версии Android Studio JBR 25 не подходит для Gradle 8.7: в Settings → Build, Execution, Deployment → Build Tools → Gradle выберите Gradle JDK 17/19/21 (можно скачать прямо там).
+- Для Gradle нужен JDK 17–26 (проверено на JDK 19 и встроенном в Android Studio JBR 25). Gradle JDK
+  выбирается в Settings → Build, Execution, Deployment → Build Tools → Gradle.
 
 Отдельно ставить Gradle не нужно: версия зафиксирована в `gradle/wrapper/gradle-wrapper.properties`, wrapper уже в проекте.
 
 ### SDK
 
-Проект ожидает Android SDK с установленными `Android SDK Platform 34` и `Android SDK Build-Tools 34.0.0`. Если при открытии Android Studio просит путь к SDK, укажите корень SDK (папку, в которой лежат `platforms`, `build-tools`, `platform-tools`). Затем в SDK Manager установите платформу 34 и Build-Tools 34.0.0 и примите лицензии.
+Проект ожидает Android SDK с установленными `Android SDK Platform 36` и `Android SDK Build-Tools 36.0.0`. Если при открытии Android Studio просит путь к SDK, укажите корень SDK (папку, в которой лежат `platforms`, `build-tools`, `platform-tools`). Затем в SDK Manager установите платформу 36 и Build-Tools 36.0.0 и примите лицензии.
 
 ## Сборка
 
 1. Открыть папку проекта в Android Studio.
-2. Дождаться Sync: Studio сама скачает Gradle 8.7 и зависимости, при необходимости предложит установить Android SDK Platform 34 и Build Tools.
+2. Дождаться Sync: Studio сама скачает Gradle 9.6.0 и зависимости, при необходимости предложит установить Android SDK Platform 36 и Build Tools 36.0.0.
 3. Запустить на телефоне: `Run 'app'`.
 
-Через командную строку (нужны JDK 17–21, Android SDK и env `JAVA_HOME`, указывающий на этот JDK):
+Через командную строку (нужны JDK 17–26, Android SDK и env `JAVA_HOME`, указывающий на этот JDK):
 
 ```
 ./gradlew assembleDebug

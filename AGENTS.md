@@ -86,19 +86,24 @@ CAD, а обратная задача: промерить уже построе�
   собирает и проверяет проект сам, не перекладывая это на пользователя.
 - JDK: `D:\Programming\IDE\Java\jdk.19` (Temurin 19.0.2). `JAVA_HOME` в системе не задан, поэтому
   путь передаётся явно в каждой команде.
-- Android SDK: `D:\Programming\IDE\Android\SDK` (platforms: `android-29`, `android-34`). Уже
-  прописан в `local.properties` (`sdk.dir`); файл локален и не коммитится.
+- Android SDK: `D:\Programming\IDE\Android\SDK` (platforms: `android-29`, `android-34`,
+  `android-36`; системные образы: API 24, 29, 36). Уже прописан в `local.properties` (`sdk.dir`);
+  файл локален и не коммитится.
+- Кэш Gradle перенаправлен в `D:\Programming\IDE\Android\.gradle` (`GRADLE_USER_HOME`), AVD — в
+  `D:\Programming\IDE\Android\.avd` (`ANDROID_AVD_HOME`). Переменные заданы на уровне пользователя;
+  AVD для проверки — `pm_api24` и `pm_api36`.
 - Сборка debug: `JAVA_HOME="D:/Programming/IDE/Java/jdk.19" ./gradlew assembleDebug --console=plain`.
   Артефакт — `app/build/outputs/apk/debug/app-debug.apk`.
 - Юнит-тесты: `JAVA_HOME="D:/Programming/IDE/Java/jdk.19" ./gradlew testDebugUnitTest --console=plain`.
-- JDK 19 новее эталонного для AGP 8.5.2 (JDK 17). Сборка на нём проверена; если появится ошибка
-  тулчейна, лечится установкой JDK 17, а не сменой версий Gradle/AGP.
+- JDK 19 подходит для AGP 9.5.3 (минимум JDK 17) и Gradle 9.6.0; встроенный в Android Studio
+  2026.2.2 JBR 25 тоже поддерживается. Если появится ошибка тулчейна, проверить выбор Gradle JDK,
+  а не менять версии Gradle/AGP вслепую.
 - `adb`: `D:\Programming\IDE\Android\SDK\platform-tools\adb.exe`. Для работы с телефоном
   используется полный путь: переменные окружения не заданы.
-- Целевое устройство: Xiaomi 11T, Android 14 (API 34). `minSdk = 24`, `compileSdk = 34`,
-  `targetSdk = 34`.
-- Gradle 8.7, AGP 8.5.2, Kotlin 2.0.21, Compose BOM 2024.06.00, kotlinx.serialization 1.7.3.
-  Менять версии только осознанно и с объяснением.
+- Целевое устройство: Xiaomi 11T, Android 14 (API 34); дополнительно проверяется на эмуляторах
+  API 24 и API 36. `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`.
+- Gradle 9.6.0, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM
+  2024.06.00, kotlinx.serialization 1.7.3. Менять версии только осознанно и с объяснением.
 
 ## Перенос изменений на телефон
 
