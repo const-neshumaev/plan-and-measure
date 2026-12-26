@@ -57,7 +57,7 @@ class SurveyPhotoStore(context: Context, private val directory: File) {
         directory.mkdirs()
         val target = cameraTargetFor(id)
         target.delete()
-        runCatching { target.createNewFile() }
+        val _ = runCatching { target.createNewFile() }
         if (!target.isFile) {
             Log.w(TAG, "Could not create camera target at ${target.absolutePath}")
         }

@@ -82,7 +82,7 @@ class PlansViewModel(app: Application) : AndroidViewModel(app) {
                     // bring the sheet up to date.
                     val fitted = PlanEditing.fitWorldToDrawing(document)
                     if (fitted !== document) {
-                        runCatching { repository.update(fitted) }
+                        val _ = runCatching { repository.update(fitted) }
                     }
                     _openPlan.value = fitted
                 }

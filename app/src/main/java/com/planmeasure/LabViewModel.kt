@@ -153,7 +153,7 @@ class LabViewModel(app: Application) : AndroidViewModel(app) {
         ).distinct()
         for (directory in directories) {
             for (name in LEGACY_LOG_FILES) {
-                runCatching { File(directory, name).delete() }
+                val _ = runCatching { File(directory, name).delete() }
             }
         }
     }

@@ -583,14 +583,16 @@ class PlanEditingTest {
 
         val first = split.edges.first { it.id == edge.id }
         val second = split.edges.first { it.id != edge.id }
+        val firstDimension = requireNotNull(first.dimension)
+        val secondDimension = requireNotNull(second.dimension)
         // The first third of 3200 is rounded to whole millimeters, the second takes the rest.
-        assertEquals("1067", first.dimension?.valueMm)
-        assertEquals("2133", second.dimension?.valueMm)
-        assertEquals("3200", (first.dimension!!.valueMm.toBigDecimal() +
-            second.dimension!!.valueMm.toBigDecimal()).toPlainString())
-        assertEquals(MeasurementSource.MANUAL, first.dimension?.source)
-        assertEquals(2_000L, first.dimension?.updatedAt)
-        assertEquals(dimension.source, second.dimension?.source)
+        assertEquals("1067", firstDimension.valueMm)
+        assertEquals("2133", secondDimension.valueMm)
+        assertEquals("3200", (firstDimension.valueMm.toBigDecimal() +
+            secondDimension.valueMm.toBigDecimal()).toPlainString())
+        assertEquals(MeasurementSource.MANUAL, firstDimension.source)
+        assertEquals(2_000L, firstDimension.updatedAt)
+        assertEquals(dimension.source, secondDimension.source)
     }
 
     @Test

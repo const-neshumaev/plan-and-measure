@@ -1,4 +1,4 @@
-# Accepted buildscript-only risks from AGP 9.5.3 and Kotlin 2.2.10.
+# Accepted buildscript-only risks from AGP 9.5.3 and Kotlin 2.5.0.
 # See docs/sca.md for the risk decision. Re-review before these entries expire.
 
 [[IgnoredVulns]]
@@ -40,8 +40,3 @@ reason = "Buildscript-only AGP dependency; only project-owned XML is parsed (doc
 id = "GHSA-3677-xxcr-wjqv"
 effectiveUntil = 2027-03-31
 reason = "Buildscript-only AGP dependency; no external JWE input (docs/sca.md)."
-
-[[IgnoredVulns]]
-id = "GHSA-r937-wjx7-w2jp"
-effectiveUntil = 2027-03-31
-reason = "Kotlin build cache is disabled; upgrade Kotlin separately (docs/sca.md)."

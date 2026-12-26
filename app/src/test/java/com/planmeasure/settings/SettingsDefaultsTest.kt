@@ -39,7 +39,7 @@ class SettingsDefaultsTest {
     fun localeUsesLanguageOnly() {
         val locale = AppLanguage.Russian.resolveLocale()
 
-        assertEquals(Locale("ru", "RU").language, locale.language)
+        assertEquals(Locale.forLanguageTag("ru-RU").language, locale.language)
     }
 
     @Test

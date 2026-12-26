@@ -47,11 +47,11 @@ class JsonDocumentStore(private val directory: File) {
 
         FileOutputStream(temp).use { stream ->
             stream.write(text.toByteArray(Charsets.UTF_8))
-            runCatching { stream.fd.sync() }
+            val _ = runCatching { stream.fd.sync() }
         }
 
         if (target.exists()) {
-            runCatching { target.copyTo(backupFor(target), overwrite = true) }
+            val _ = runCatching { target.copyTo(backupFor(target), overwrite = true) }
         }
 
         if (!temp.renameTo(target)) {

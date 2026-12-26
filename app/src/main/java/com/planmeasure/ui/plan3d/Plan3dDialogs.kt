@@ -257,8 +257,8 @@ internal fun Plan3dOpeningDialog(
             valuesMm = sideValues,
             updatedAt = now,
         ).copy(
-            offsetMm = offsetMm ?: opening.offsetMm,
-            bottomMm = sillMm ?: opening.bottomMm,
+            offsetMm = offsetMm,
+            bottomMm = sillMm,
         )
         Plan3dGeometry.rect(preview, face.lengthMm, face.heightMm).problem
     } else {
