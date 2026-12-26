@@ -1,0 +1,47 @@
+# Accepted buildscript-only risks from AGP 9.5.3 and Kotlin 2.2.10.
+# See docs/sca.md for the risk decision. Re-review before these entries expire.
+
+[[IgnoredVulns]]
+id = "GHSA-wg6q-6289-32hp"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no untrusted ASN.1 input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-9pwp-9qqc-pr26"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no untrusted ASN.1 input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-cggx-vw4r-j93f"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no untrusted ASN.1 input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-qp49-qgx5-5m26"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no untrusted ASN.1 input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-j288-q9x7-2f5v"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no untrusted class name input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-xxph-c9ww-hj94"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no Java deserialization input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-2363-cqg2-863c"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; only project-owned XML is parsed (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-3677-xxcr-wjqv"
+effectiveUntil = 2027-03-31
+reason = "Buildscript-only AGP dependency; no external JWE input (docs/sca.md)."
+
+[[IgnoredVulns]]
+id = "GHSA-r937-wjx7-w2jp"
+effectiveUntil = 2027-03-31
+reason = "Kotlin build cache is disabled; upgrade Kotlin separately (docs/sca.md)."

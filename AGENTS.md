@@ -18,6 +18,7 @@
   `docs/protocol-research/protocol.md` и `docs/protocol-research/experiments.md`, а также ADR 0052
   и 0053, если они относятся к задаче;
 - планирование и отложенные идеи — `docs/roadmap.md`;
+- зависимости, SCA и периодичность проверки — `docs/sca.md`;
 - сборка, запуск, стек и структура проекта — `README.md`;
 - архитектурные решения — `docs/adr/README.md`, ADR по теме и `docs/adr/template.md`. Проверь, не
   отменено ли решение новым ADR.
@@ -95,14 +96,14 @@ CAD, а обратная задача: промерить уже построе�
 - Сборка debug: `JAVA_HOME="D:/Programming/IDE/Java/jdk.19" ./gradlew assembleDebug --console=plain`.
   Артефакт — `app/build/outputs/apk/debug/app-debug.apk`.
 - Юнит-тесты: `JAVA_HOME="D:/Programming/IDE/Java/jdk.19" ./gradlew testDebugUnitTest --console=plain`.
-- JDK 19 подходит для AGP 9.5.3 (минимум JDK 17) и Gradle 9.6.0; встроенный в Android Studio
+- JDK 19 подходит для AGP 9.5.3 (минимум JDK 17) и Gradle 9.9.4; встроенный в Android Studio
   2026.2.2 JBR 25 тоже поддерживается. Если появится ошибка тулчейна, проверить выбор Gradle JDK,
   а не менять версии Gradle/AGP вслепую.
 - `adb`: `D:\Programming\IDE\Android\SDK\platform-tools\adb.exe`. Для работы с телефоном
   используется полный путь: переменные окружения не заданы.
 - Целевое устройство: Xiaomi 11T, Android 14 (API 34); дополнительно проверяется на эмуляторах
   API 24 и API 36. `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`.
-- Gradle 9.6.0, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM
+- Gradle 9.9.4, AGP 9.5.3, Kotlin 2.2.10 (встроенная поддержка Kotlin в AGP), Compose BOM
   2024.06.00, kotlinx.serialization 1.7.3. Менять версии только осознанно и с объяснением.
 
 ## Перенос изменений на телефон
@@ -197,6 +198,7 @@ CAD, а обратная задача: промерить уже построе�
 | Формат JSON, доменная модель, хранение, инварианты | `docs/domain-model.md` |
 | Архитектурное решение, новая зависимость, границы модулей | Новый ADR в `docs/adr/`; при необходимости обнови `docs/architecture.md` |
 | Факты протокола, методика и журнал экспериментов | `docs/protocol-research/` |
+| SCA, зависимости, лицензии и регулярность проверки | `docs/sca.md` |
 | Отложенная идея или задача | `docs/roadmap.md` |
 | Сборка, запуск, стек, структура проекта | `README.md` |
 | Правила работы агента и маршруты чтения | `AGENTS.md` |

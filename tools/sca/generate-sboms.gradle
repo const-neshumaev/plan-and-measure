@@ -1,0 +1,96 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+def scaOutDirPath = providers.gradleProperty("scaOutDir").orNull
+if (scaOutDirPath == null) {
+    throw new GradleException("Pass -PscaOutDir=<dir>")
+}
+
+def wrapperGradleVersion = gradle.gradleVersion
+
+def collectArtifactCoordinates = { Configuration configuration ->
+    def coordinates = new TreeSet<String>()
+    configuration.incoming.artifacts.artifacts.each { artifact ->
+        def id = artifact.id.componentIdentifier
+        if (id instanceof ModuleComponentIdentifier) {
+            coordinates << "${id.group}:${id.module}:${id.version}"
+        }
+    }
+    return coordinates
+}
+
+def collectGraphCoordinates = { Configuration configuration ->
+    def coordinates = new TreeSet<String>()
+    configuration.incoming.resolutionResult.allComponents.each { component ->
+        def id = component.id
+        if (id instanceof ModuleComponentIdentifier) {
+            coordinates << "${id.group}:${id.module}:${id.version}"
+        }
+    }
+    return coordinates
+}
+
+def writeSbom = { File outDir, String fileName, Collection<String> coordinates ->
+    def components = coordinates.collect { coordinate ->
+        def parts = coordinate.split(":")
+        [
+            type: "library",
+            group: parts[0],
+            name: parts[1],
+            version: parts[2],
+            purl: "pkg:maven/${parts[0]}/${parts[1]}@${parts[2]}",
+        ]
+    }
+    def bom = [
+        bomFormat: "CycloneDX",
+        specVersion: "1.5",
+        version: 1,
+        components: components,
+    ]
+    new File(outDir, fileName).setText(JsonOutput.prettyPrint(JsonOutput.toJson(bom)), "UTF-8")
+}
+
+gradle.afterProject { app, state ->
+    if (app.path != ":app") {
+        return
+    }
+
+    app.tasks.register("generateScaSboms") {
+        doLast {
+            def outDir = app.rootProject.file(scaOutDirPath)
+            if (!outDir.mkdirs() && !outDir.isDirectory()) {
+                throw new GradleException("Could not create SBOM directory: ${outDir}")
+            }
+
+            def runtime = collectArtifactCoordinates(
+                app.configurations.getByName("releaseRuntimeClasspath")
+            )
+            writeSbom(outDir, "releaseRuntimeClasspath.cdx.json", runtime)
+            println("releaseRuntimeClasspath: ${runtime.size()} components")
+
+            def compile = collectArtifactCoordinates(
+                app.configurations.getByName("releaseCompileClasspath")
+            )
+            writeSbom(outDir, "releaseCompileClasspath.cdx.json", compile)
+            println("releaseCompileClasspath: ${compile.size()} components")
+
+            def unitTest = collectGraphCoordinates(
+                app.configurations.getByName("debugUnitTestRuntimeClasspath")
+            )
+            writeSbom(outDir, "unitTestRuntimeClasspath.cdx.json", unitTest)
+            println("unitTestRuntimeClasspath: ${unitTest.size()} components")
+
+            def buildscript = new TreeSet<String>()
+            [app.rootProject, app].each { project ->
+                def classpath = project.buildscript.configurations.findByName("classpath")
+                if (classpath != null) {
+                    buildscript.addAll(collectArtifactCoordinates(classpath))
+                }
+            }
+            // OSV indexes Gradle advisories under this Maven coordinate.
+            buildscript << "org.gradle:gradle-core:${wrapperGradleVersion}"
+            writeSbom(outDir, "buildscriptClasspath.cdx.json", buildscript)
+            println("buildscriptClasspath: ${buildscript.size()} components")
+        }
+    }
+}
